@@ -4,7 +4,7 @@ import { User, Lock, Eye, EyeOff, ShieldCheck, ArrowRight, AlertCircle } from 'l
 import logoImg from '../assets/logo.jpg';
 
 export default function AdminLogin() {
-  const { login } = useApp();
+  const { login, isApiConnected } = useApp();
 
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('admin123');
@@ -12,7 +12,7 @@ export default function AdminLogin() {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
@@ -28,14 +28,16 @@ export default function AdminLogin() {
 
     setIsLoading(true);
 
-    // Simulated network authentication delay for realistic UX and backend integration readiness
-    setTimeout(() => {
-      const result = login(username, password);
+    try {
+      const result = await login(username, password);
       setIsLoading(false);
-      if (!result.success) {
-        setError(result.error || 'Invalid credentials. Please verify your admin username and password.');
+      if (!result?.success) {
+        setError(result?.error || 'Invalid credentials. Please verify your admin username and password.');
       }
-    }, 350);
+    } catch (err) {
+      setIsLoading(false);
+      setError(err?.message || 'Login failed. Please verify your credentials and network connection.');
+    }
   };
 
   return (
@@ -282,6 +284,27 @@ export default function AdminLogin() {
               )}
             </button>
           </form>
+
+          {/* API Backend Status */}
+          <div
+            style={{
+              padding: '0.5rem 0.75rem',
+              backgroundColor: isApiConnected ? '#F0FDF4' : '#FFFBEB',
+              borderRadius: 'var(--radius-md)',
+              border: `1px solid ${isApiConnected ? '#BBF7D0' : '#FDE68A'}`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              fontSize: '0.75rem'
+            }}
+          >
+            <span style={{ color: isApiConnected ? '#15803D' : '#B45309', fontWeight: 600 }}>
+              Backend API:
+            </span>
+            <span style={{ color: isApiConnected ? '#166534' : '#92400E', fontWeight: 500 }}>
+              {isApiConnected ? '● Connected (http://localhost:5286)' : '○ Standalone / Fallback'}
+            </span>
+          </div>
 
           {/* Demo Helper Badge */}
           <div

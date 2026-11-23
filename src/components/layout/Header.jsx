@@ -14,7 +14,8 @@ export default function Header() {
     agencies,
     maintenanceRequests,
     currentUser,
-    logout
+    logout,
+    isApiConnected
   } = useApp();
 
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
@@ -118,10 +119,35 @@ export default function Header() {
           <Menu size={20} />
         </button>
 
-        <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
             {currentMeta.title}
           </h1>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              fontSize: '0.72rem',
+              fontWeight: 600,
+              padding: '0.2rem 0.55rem',
+              borderRadius: '9999px',
+              backgroundColor: isApiConnected ? '#DCFCE7' : '#FEF3C7',
+              color: isApiConnected ? '#15803D' : '#B45309',
+              border: `1px solid ${isApiConnected ? '#86EFAC' : '#FCD34D'}`
+            }}
+            title={isApiConnected ? 'Connected to beeproperties.admin.webapi' : 'Working in local/fallback mode'}
+          >
+            <span
+              style={{
+                width: '6px',
+                height: '6px',
+                borderRadius: '50%',
+                backgroundColor: isApiConnected ? '#16A34A' : '#D97706'
+              }}
+            />
+            {isApiConnected ? 'Web API Connected' : 'Local Fallback'}
+          </span>
         </div>
       </div>
 

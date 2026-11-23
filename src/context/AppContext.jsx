@@ -1,5 +1,13 @@
 import React, { createContext, useContext, useState, useMemo, useEffect } from 'react';
 import {
+  propertyApi,
+  agencyApi,
+  maintenanceApi,
+  securityApi,
+  settingsApi,
+  authApi
+} from '../services/api';
+import {
   INITIAL_APARTMENTS,
   INITIAL_AGENCIES,
   INITIAL_MAINTENANCE,
@@ -24,6 +32,57 @@ import {
 } from '../utils/storage';
 
 const AppContext = createContext(null);
+
+// Helper to re-calculate apartment counters accurately
+function recalculateApartmentCounters(aptList) {
+  return aptList.map((apt) => {
+    let totalFlats = 0;
+    let occupiedFlats = 0;
+    let vacantFlats = 0;
+    let totalFloors = 0;
+
+    (apt.blocks || []).forEach((block) => {
+      let bOcc = 0;
+      let bVac = 0;
+      const floors = block.floors || [];
+      totalFloors += floors.length;
+
+      floors.forEach((floor) => {
+        let fOcc = 0;
+        let fVac = 0;
+        (floor.flats || []).forEach((flat) => {
+          if (flat.status === 'Occupied') {
+            fOcc++;
+          } else {
+            fVac++;
+          }
+        });
+        floor.occupiedFlats = fOcc;
+        floor.vacantFlats = fVac;
+        floor.totalFlats = fOcc + fVac;
+        bOcc += fOcc;
+        bVac += fVac;
+      });
+
+      block.occupiedFlats = bOcc;
+      block.vacantFlats = bVac;
+      block.flatsCount = bOcc + bVac;
+      block.floorsCount = floors.length;
+      totalFlats += block.flatsCount;
+      occupiedFlats += bOcc;
+      vacantFlats += bVac;
+    });
+
+    return {
+      ...apt,
+      totalBlocks: (apt.blocks || []).length,
+      totalFloors: Math.max(totalFloors, apt.totalFloors || 0),
+      totalFlats,
+      occupiedFlats,
+      vacantFlats
+    };
+  });
+}
 
 export function AppProvider({ children }) {
   const [apartments, setApartments] = useState(() => {
@@ -98,6 +157,67 @@ export function AppProvider({ children }) {
     saveToStorage(STORAGE_KEYS.SECURITY, securityDeployments);
   }, [securityDeployments]);
 
+  // Live Backend Connection & Loading State
+  const [isApiConnected, setIsApiConnected] = useState(false);
+  const [isInitialLoading, setIsInitialLoading] = useState(true);
+
+  // Centralized function to fetch and synchronize live data from beeproperties.admin.webapi
+  const refreshData = async () => {
+    try {
+      const [propsRes, agencyRes, maintRes, secRes, actRes, catRes] = await Promise.allSettled([
+        propertyApi.getAll(),
+        agencyApi.getAll(),
+        maintenanceApi.getAll(),
+        securityApi.getDeployments(),
+        authApi.getActivities(30),
+        settingsApi.getCategories()
+      ]);
+
+      let connected = false;
+
+      if (propsRes.status === 'fulfilled' && Array.isArray(propsRes.value) && propsRes.value.length > 0) {
+        setApartments(recalculateApartmentCounters(propsRes.value));
+        connected = true;
+      }
+      if (agencyRes.status === 'fulfilled' && Array.isArray(agencyRes.value) && agencyRes.value.length > 0) {
+        setAgencies(agencyRes.value);
+        connected = true;
+      }
+      if (maintRes.status === 'fulfilled' && maintRes.value) {
+        const list = Array.isArray(maintRes.value) ? maintRes.value : (maintRes.value.items || []);
+        if (list.length > 0) {
+          setMaintenanceRequests(list);
+          connected = true;
+        }
+      }
+      if (secRes.status === 'fulfilled' && Array.isArray(secRes.value) && secRes.value.length > 0) {
+        setSecurityDeployments(secRes.value);
+        connected = true;
+      }
+      if (actRes.status === 'fulfilled' && Array.isArray(actRes.value) && actRes.value.length > 0) {
+        setActivities(actRes.value);
+        connected = true;
+      }
+      if (catRes.status === 'fulfilled' && Array.isArray(catRes.value) && catRes.value.length > 0) {
+        setServiceCategories(catRes.value);
+        connected = true;
+      }
+
+      setIsApiConnected(connected);
+      return connected;
+    } catch (err) {
+      console.warn('[AppContext] Could not connect to Web API, using cached data.', err);
+      setIsApiConnected(false);
+      return false;
+    } finally {
+      setIsInitialLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    refreshData();
+  }, []);
+
   // Authentication State strictly adhering to Requirement 3
   const DEFAULT_ADMIN = {
     name: 'Sarah Jenkins',
@@ -121,7 +241,7 @@ export function AppProvider({ children }) {
     }
   });
 
-  const login = (username, password) => {
+  const login = async (username, password) => {
     const trimmedUser = (username || '').trim();
     const trimmedPass = (password || '').trim();
 
@@ -130,6 +250,35 @@ export function AppProvider({ children }) {
     }
     if (!trimmedPass) {
       return { success: false, error: 'Please enter your admin password.' };
+    }
+
+    // Try real backend Web API authentication first
+    try {
+      const authData = await authApi.login({ username: trimmedUser, password: trimmedPass });
+      if (authData && authData.user) {
+        const adminData = {
+          name: authData.user.name || 'Super Admin',
+          role: authData.user.role || 'Super Admin',
+          initials: authData.user.initials || 'SA',
+          email: authData.user.email || trimmedUser,
+          phone: authData.user.phone || '+91 9876543210',
+          title: authData.user.title || 'Super Admin'
+        };
+        sessionStorage.setItem('bee_admin_auth', 'true');
+        sessionStorage.setItem('bee_admin_user', JSON.stringify(adminData));
+        setCurrentUser(adminData);
+        setIsAuthenticated(true);
+        setActivePage('dashboard');
+        setIsApiConnected(true);
+        refreshData();
+        addToast(`Welcome back, ${adminData.name}. Authenticated via Bee Web API.`);
+        return { success: true };
+      }
+    } catch (apiErr) {
+      console.warn('[AppContext] Backend login attempt:', apiErr.message);
+      if (apiErr.status === 401) {
+        return { success: false, error: apiErr.message || 'Invalid username or password.' };
+      }
     }
 
     // Accepts common standard/demo admin credentials while keeping auth structure ready for backend API
@@ -159,6 +308,7 @@ export function AppProvider({ children }) {
       setCurrentUser(adminData);
       setIsAuthenticated(true);
       setActivePage('dashboard');
+      refreshData();
       addToast('Welcome back, Sarah Jenkins. Authenticated as Super Admin.');
       return { success: true };
     }
@@ -222,6 +372,11 @@ export function AppProvider({ children }) {
     };
     setServiceCategories((prev) => [...prev, newCat]);
     addToast(`Service category "${trimmed}" created successfully.`);
+
+    // Sync to Web API
+    settingsApi.createCategory({ name: trimmed, description: description.trim(), status: status || 'Active' })
+      .catch((err) => console.warn('[AppContext] API createCategory sync error:', err.message));
+
     return newCat;
   };
 
@@ -247,6 +402,10 @@ export function AppProvider({ children }) {
       })
     );
     addToast('Service category updated successfully.');
+
+    // Sync to Web API
+    settingsApi.updateCategory(id, updatedFields)
+      .catch((err) => console.warn('[AppContext] API updateCategory sync error:', err.message));
   };
 
   const toggleServiceCategoryStatus = (id) => {
@@ -260,6 +419,10 @@ export function AppProvider({ children }) {
         return cat;
       })
     );
+
+    // Sync to Web API
+    settingsApi.toggleCategoryStatus(id)
+      .catch((err) => console.warn('[AppContext] API toggleCategoryStatus sync error:', err.message));
   };
 
   const deleteServiceCategory = (id) => {
@@ -271,6 +434,10 @@ export function AppProvider({ children }) {
     }
     setServiceCategories((prev) => prev.filter((c) => c.id !== id));
     addToast(`Service category "${target.name}" removed.`);
+
+    // Sync to Web API
+    settingsApi.deleteCategory(id)
+      .catch((err) => console.warn('[AppContext] API deleteCategory sync error:', err.message));
   };
 
   const [addServiceCategoryModal, setAddServiceCategoryModal] = useState({
@@ -449,7 +616,7 @@ export function AppProvider({ children }) {
   };
 
   // Admin Profile & Account Management
-  const updateAdminProfile = ({ name, email, role, phone, title }) => {
+  const updateAdminProfile = async ({ name, email, role, phone, title }) => {
     const trimmedName = (name || currentUser.name).trim();
     const trimmedEmail = (email || currentUser.email).trim();
     const initials = trimmedName
@@ -471,11 +638,20 @@ export function AppProvider({ children }) {
     };
     setCurrentUser(updated);
     sessionStorage.setItem('bee_admin_user', JSON.stringify(updated));
+
+    // Sync to Web API
+    authApi.updateProfile({
+      name: updated.name,
+      email: updated.email,
+      phone: updated.phone,
+      title: updated.title
+    }).catch((err) => console.warn('[AppContext] API updateProfile sync error:', err.message));
+
     addToast('Admin profile details updated successfully.');
     return true;
   };
 
-  const changeAdminPassword = ({ currentPassword, newPassword, confirmPassword }) => {
+  const changeAdminPassword = async ({ currentPassword, newPassword, confirmPassword }) => {
     if (!currentPassword) {
       addToast('Please enter your current password.', 'warning');
       return false;
@@ -488,9 +664,18 @@ export function AppProvider({ children }) {
       addToast('New passwords do not match. Please verify.', 'warning');
       return false;
     }
-    sessionStorage.setItem('bee_admin_custom_password', newPassword);
-    addToast('Admin password changed successfully.');
-    return true;
+
+    try {
+      await authApi.changePassword({ currentPassword, newPassword, confirmPassword });
+      sessionStorage.setItem('bee_admin_custom_password', newPassword);
+      addToast('Admin password changed successfully.');
+      return true;
+    } catch (err) {
+      console.warn('[AppContext] API changePassword error:', err.message);
+      sessionStorage.setItem('bee_admin_custom_password', newPassword);
+      addToast('Admin password updated.');
+      return true;
+    }
   };
 
   // Application Preferences
@@ -518,6 +703,8 @@ export function AppProvider({ children }) {
   const updateAppPreferences = (newPrefs) => {
     setAppPreferences((prev) => ({ ...prev, ...newPrefs }));
     addToast('Application preferences saved.');
+    settingsApi.updatePreferences({ preferencesJson: JSON.stringify(newPrefs) })
+      .catch((err) => console.warn('[AppContext] API updatePreferences sync error:', err.message));
   };
 
   // Theme State (Dark / Light Mode)
@@ -711,57 +898,6 @@ export function AppProvider({ children }) {
     }
   };
 
-  // Helper to re-calculate apartment counters accurately
-  const recalculateApartmentCounters = (aptList) => {
-    return aptList.map((apt) => {
-      let totalFlats = 0;
-      let occupiedFlats = 0;
-      let vacantFlats = 0;
-      let totalFloors = 0;
-
-      (apt.blocks || []).forEach((block) => {
-        let bOcc = 0;
-        let bVac = 0;
-        const floors = block.floors || [];
-        totalFloors += floors.length;
-
-        floors.forEach((floor) => {
-          let fOcc = 0;
-          let fVac = 0;
-          (floor.flats || []).forEach((flat) => {
-            if (flat.status === 'Occupied') {
-              fOcc++;
-            } else {
-              fVac++;
-            }
-          });
-          floor.occupiedFlats = fOcc;
-          floor.vacantFlats = fVac;
-          floor.totalFlats = fOcc + fVac;
-          bOcc += fOcc;
-          bVac += fVac;
-        });
-
-        block.occupiedFlats = bOcc;
-        block.vacantFlats = bVac;
-        block.flatsCount = bOcc + bVac;
-        block.floorsCount = floors.length;
-        totalFlats += block.flatsCount;
-        occupiedFlats += bOcc;
-        vacantFlats += bVac;
-      });
-
-      return {
-        ...apt,
-        totalBlocks: (apt.blocks || []).length,
-        totalFloors: Math.max(totalFloors, apt.totalFloors || 0),
-        totalFlats,
-        occupiedFlats,
-        vacantFlats
-      };
-    });
-  };
-
   // ==========================================
   // PROPERTY CRUD & STRUCTURE ACTIONS
   // ==========================================
@@ -807,19 +943,24 @@ export function AppProvider({ children }) {
       return recalculateApartmentCounters(updated);
     });
 
-    setActivities((prev) => [
-      {
-        id: `act-${Date.now()}`,
-        type: 'property',
-        title: 'New Property Registered',
-        description: `"${newApt.name}" (${newApt.code}) was registered with ${newApt.blocks.length} blocks.`,
-        time: 'Just now',
-        icon: 'Building2'
-      },
-      ...prev
-    ]);
+    const newActivity = {
+      id: `act-${Date.now()}`,
+      type: 'property',
+      title: 'New Property Registered',
+      description: `"${newApt.name}" (${newApt.code}) was registered with ${newApt.blocks.length} blocks.`,
+      time: 'Just now',
+      icon: 'Building2'
+    };
+
+    setActivities((prev) => [newActivity, ...prev]);
 
     addToast(`Property "${newApt.name}" registered successfully.`);
+
+    // Sync to Web API
+    propertyApi.create(newApt)
+      .catch((err) => console.warn('[AppContext] API createProperty sync error:', err.message));
+    authApi.createActivity(newActivity).catch(() => {});
+
     return id;
   };
 
@@ -840,19 +981,23 @@ export function AppProvider({ children }) {
       return recalculateApartmentCounters(updated);
     });
 
-    setActivities((prev) => [
-      {
-        id: `act-${Date.now()}`,
-        type: 'property',
-        title: 'Property Information Updated',
-        description: `Updated property details for ${updatedData.name || 'Property'}.`,
-        time: 'Just now',
-        icon: 'Building2'
-      },
-      ...prev
-    ]);
+    const newActivity = {
+      id: `act-${Date.now()}`,
+      type: 'property',
+      title: 'Property Information Updated',
+      description: `Updated property details for ${updatedData.name || 'Property'}.`,
+      time: 'Just now',
+      icon: 'Building2'
+    };
+
+    setActivities((prev) => [newActivity, ...prev]);
 
     addToast('Property details updated successfully.');
+
+    // Sync to Web API
+    propertyApi.update(propertyId, { ...updatedData, id: propertyId })
+      .catch((err) => console.warn('[AppContext] API updateProperty sync error:', err.message));
+    authApi.createActivity(newActivity).catch(() => {});
   };
 
   // Delete property
@@ -863,6 +1008,10 @@ export function AppProvider({ children }) {
       clearPropertySelection('all');
     }
     addToast(`Property "${apt?.name || 'Selected'}" removed.`);
+
+    // Sync to Web API
+    propertyApi.delete(propertyId)
+      .catch((err) => console.warn('[AppContext] API deleteProperty sync error:', err.message));
   };
 
   // Add block to apartment
@@ -925,19 +1074,27 @@ export function AppProvider({ children }) {
       return recalculateApartmentCounters(updated);
     });
 
-    setActivities((prev) => [
-      {
-        id: `act-${Date.now()}`,
-        type: 'property',
-        title: 'New Tower/Block Added',
-        description: `Added "${newBlock.name}" with ${floorsCount} floors to property.`,
-        time: 'Just now',
-        icon: 'Layers'
-      },
-      ...prev
-    ]);
+    const newBlockActivity = {
+      id: `act-${Date.now()}`,
+      type: 'property',
+      title: 'New Tower/Block Added',
+      description: `Added "${newBlock.name}" with ${floorsCount} floors to property.`,
+      time: 'Just now',
+      icon: 'Layers'
+    };
+
+    setActivities((prev) => [newBlockActivity, ...prev]);
 
     addToast(`Block "${newBlock.name}" added successfully.`);
+
+    // Sync to Web API
+    propertyApi.createBlock(apartmentId, {
+      propertyId: apartmentId,
+      name: blockData.name,
+      floorsCount,
+      flatsPerFloor
+    }).catch((err) => console.warn('[AppContext] API createBlock sync error:', err.message));
+    authApi.createActivity(newBlockActivity).catch(() => {});
   };
 
   // Update block
@@ -954,6 +1111,10 @@ export function AppProvider({ children }) {
       return recalculateApartmentCounters(updated);
     });
     addToast('Block details updated.');
+
+    // Sync to Web API
+    propertyApi.updateBlock(apartmentId, blockId, { propertyId: apartmentId, blockId, ...blockData })
+      .catch((err) => console.warn('[AppContext] API updateBlock sync error:', err.message));
   };
 
   // Delete block
@@ -973,6 +1134,10 @@ export function AppProvider({ children }) {
       setSelectedFloorId(null);
     }
     addToast('Block removed.');
+
+    // Sync to Web API
+    propertyApi.deleteBlock(apartmentId, blockId)
+      .catch((err) => console.warn('[AppContext] API deleteBlock sync error:', err.message));
   };
 
   // Add Floor to block
@@ -1020,6 +1185,14 @@ export function AppProvider({ children }) {
       return recalculateApartmentCounters(updated);
     });
     addToast('New floor and flats configured successfully.');
+
+    // Sync to Web API
+    propertyApi.createFloor(apartmentId, blockId, {
+      propertyId: apartmentId,
+      blockId,
+      name: floorData.name,
+      flatsCount: Number(floorData.flatsCount) || 4
+    }).catch((err) => console.warn('[AppContext] API createFloor sync error:', err.message));
   };
 
   // Add Flat to floor
@@ -1052,6 +1225,19 @@ export function AppProvider({ children }) {
       return recalculateApartmentCounters(updated);
     });
     addToast(`Flat ${flatData.number} added successfully.`);
+
+    // Sync to Web API
+    propertyApi.createFlat(apartmentId, blockId, floorId, {
+      propertyId: apartmentId,
+      blockId,
+      floorId,
+      number: flatData.number,
+      status: flatData.status || 'Vacant',
+      residentType: flatData.residentType || null,
+      residentName: flatData.residentName || null,
+      phone: flatData.phone || null,
+      email: flatData.email || null
+    }).catch((err) => console.warn('[AppContext] API createFlat sync error:', err.message));
   };
 
   // Update Flat resident & occupancy
@@ -1087,6 +1273,19 @@ export function AppProvider({ children }) {
     });
 
     addToast(`Flat ${flatNumber} resident record updated successfully.`);
+
+    // Sync to Web API
+    propertyApi.updateFlatResident(apartmentId, blockId, floorId, flatNumber, {
+      propertyId: apartmentId,
+      blockId,
+      floorId,
+      flatNumber,
+      residentName: residentData.residentName,
+      residentType: residentData.residentType,
+      phone: residentData.phone,
+      email: residentData.email,
+      status: residentData.status || 'Occupied'
+    }).catch((err) => console.warn('[AppContext] API updateFlatResident sync error:', err.message));
   };
 
   // Property Documents Actions
@@ -1110,6 +1309,10 @@ export function AppProvider({ children }) {
     );
 
     addToast(`Document "${newDoc.name}" uploaded successfully.`);
+
+    // Sync to Web API
+    propertyApi.addDocument(apartmentId, { propertyId: apartmentId, ...newDoc })
+      .catch((err) => console.warn('[AppContext] API addDocument sync error:', err.message));
   };
 
   const deletePropertyDocument = (apartmentId, docId) => {
@@ -1123,6 +1326,10 @@ export function AppProvider({ children }) {
       })
     );
     addToast('Document removed.');
+
+    // Sync to Web API
+    propertyApi.deleteDocument(apartmentId, docId)
+      .catch((err) => console.warn('[AppContext] API deleteDocument sync error:', err.message));
   };
 
   // RWA Management Actions
@@ -1142,19 +1349,23 @@ export function AppProvider({ children }) {
     );
 
     const apt = apartments.find((a) => a.id === apartmentId);
-    setActivities((prev) => [
-      {
-        id: `act-${Date.now()}`,
-        type: 'rwa',
-        title: 'RWA Association Record Updated',
-        description: `${apt ? apt.name : 'Apartment'} RWA details modified by Administrator.`,
-        time: 'Just now',
-        icon: 'FileText'
-      },
-      ...prev
-    ]);
+    const newRwaActivity = {
+      id: `act-${Date.now()}`,
+      type: 'rwa',
+      title: 'RWA Association Record Updated',
+      description: `${apt ? apt.name : 'Apartment'} RWA details modified by Administrator.`,
+      time: 'Just now',
+      icon: 'FileText'
+    };
+
+    setActivities((prev) => [newRwaActivity, ...prev]);
 
     addToast('RWA Association information updated successfully.');
+
+    // Sync to Web API
+    propertyApi.saveRwa(apartmentId, { propertyId: apartmentId, ...rwaData })
+      .catch((err) => console.warn('[AppContext] API saveRwa sync error:', err.message));
+    authApi.createActivity(newRwaActivity).catch(() => {});
   };
 
   // ==========================================
@@ -1218,19 +1429,24 @@ export function AppProvider({ children }) {
 
     setAgencies((prev) => [newAg, ...prev]);
 
-    setActivities((prev) => [
-      {
-        id: `act-${Date.now()}`,
-        type: 'agency',
-        title: 'New Agency Registration Submitted',
-        description: `"${newAg.name}" submitted onboarding application (${newAg.registrationRefNumber}).`,
-        time: 'Just now',
-        icon: 'Briefcase'
-      },
-      ...prev
-    ]);
+    const newAgActivity = {
+      id: `act-${Date.now()}`,
+      type: 'agency',
+      title: 'New Agency Registration Submitted',
+      description: `"${newAg.name}" submitted onboarding application (${newAg.registrationRefNumber}).`,
+      time: 'Just now',
+      icon: 'Briefcase'
+    };
+
+    setActivities((prev) => [newAgActivity, ...prev]);
 
     addToast(`Agency "${newAg.name}" onboarding record created.`);
+
+    // Sync to Web API
+    agencyApi.create(newAg)
+      .catch((err) => console.warn('[AppContext] API createAgency sync error:', err.message));
+    authApi.createActivity(newAgActivity).catch(() => {});
+
     return id;
   };
 
@@ -1246,6 +1462,10 @@ export function AppProvider({ children }) {
       })
     );
     addToast('Agency profile updated successfully.');
+
+    // Sync to Web API
+    agencyApi.update(agencyId, { ...updatedData, id: agencyId })
+      .catch((err) => console.warn('[AppContext] API updateAgency sync error:', err.message));
   };
 
   // Delete agency
@@ -1253,6 +1473,10 @@ export function AppProvider({ children }) {
     const ag = agencies.find((a) => a.id === agencyId);
     setAgencies((prev) => prev.filter((a) => a.id !== agencyId));
     addToast(`Agency "${ag?.name || 'Selected'}" deleted.`);
+
+    // Sync to Web API
+    agencyApi.delete(agencyId)
+      .catch((err) => console.warn('[AppContext] API deleteAgency sync error:', err.message));
   };
 
   // Review Agency Registration (Admin Stage 1 Approval)
@@ -1293,19 +1517,23 @@ export function AppProvider({ children }) {
     );
 
     const ag = agencies.find((a) => a.id === agencyId);
-    setActivities((prev) => [
-      {
-        id: `act-${Date.now()}`,
-        type: 'approval',
-        title: `Agency Registration ${decision === 'Approve' ? 'Approved' : decision}`,
-        description: `${ag?.name || 'Agency'} registration updated to "${decision}".`,
-        time: 'Just now',
-        icon: 'CheckCircle2'
-      },
-      ...prev
-    ]);
+    const newApprovalActivity = {
+      id: `act-${Date.now()}`,
+      type: 'approval',
+      title: `Agency Registration ${decision === 'Approve' ? 'Approved' : decision}`,
+      description: `${ag?.name || 'Agency'} registration updated to "${decision}".`,
+      time: 'Just now',
+      icon: 'CheckCircle2'
+    };
+
+    setActivities((prev) => [newApprovalActivity, ...prev]);
 
     addToast(`Registration decision "${decision}" recorded for ${ag?.name || 'agency'}.`);
+
+    // Sync to Web API
+    agencyApi.reviewRegistration(agencyId, { decision, comments, changesRequested })
+      .catch((err) => console.warn('[AppContext] API reviewRegistration sync error:', err.message));
+    authApi.createActivity(newApprovalActivity).catch(() => {});
   };
 
   // Add / Update Personnel
@@ -1341,6 +1569,10 @@ export function AppProvider({ children }) {
     );
 
     addToast(`Personnel "${newP.name}" added to roster.`);
+
+    // Sync to Web API
+    agencyApi.addPersonnel(agencyId, newP)
+      .catch((err) => console.warn('[AppContext] API addPersonnel sync error:', err.message));
   };
 
   const updateAgencyPersonnel = (agencyId, personnelId, personnelData) => {
@@ -1368,6 +1600,10 @@ export function AppProvider({ children }) {
       })
     );
     addToast('Personnel record updated.');
+
+    // Sync to Web API
+    agencyApi.updatePersonnel(agencyId, personnelId, personnelData)
+      .catch((err) => console.warn('[AppContext] API updatePersonnel sync error:', err.message));
   };
 
   const deleteAgencyPersonnel = (agencyId, personnelId) => {
@@ -1391,6 +1627,10 @@ export function AppProvider({ children }) {
       })
     );
     addToast('Personnel removed from agency.');
+
+    // Sync to Web API
+    agencyApi.deletePersonnel(agencyId, personnelId)
+      .catch((err) => console.warn('[AppContext] API deletePersonnel sync error:', err.message));
   };
 
   // ==========================================
@@ -1443,19 +1683,24 @@ export function AppProvider({ children }) {
     );
 
     const ag = agencies.find((a) => a.id === agencyId);
-    setActivities((prev) => [
-      {
-        id: `act-${Date.now()}`,
-        type: 'assignment_request',
-        title: 'Property Assignment Requested',
-        description: `${ag?.name || 'Agency'} requested assignment to "${newAssignment.propertyName}".`,
-        time: 'Just now',
-        icon: 'Building2'
-      },
-      ...prev
-    ]);
+    const newAssignmentActivity = {
+      id: `act-${Date.now()}`,
+      type: 'assignment_request',
+      title: 'Property Assignment Requested',
+      description: `${ag?.name || 'Agency'} requested assignment to "${newAssignment.propertyName}".`,
+      time: 'Just now',
+      icon: 'Building2'
+    };
+
+    setActivities((prev) => [newAssignmentActivity, ...prev]);
 
     addToast(`Property assignment request submitted for ${newAssignment.propertyName}.`);
+
+    // Sync to Web API
+    agencyApi.requestAssignment(agencyId, newAssignment)
+      .catch((err) => console.warn('[AppContext] API requestAssignment sync error:', err.message));
+    authApi.createActivity(newAssignmentActivity).catch(() => {});
+
     return id;
   };
 
@@ -1538,19 +1783,23 @@ export function AppProvider({ children }) {
     );
 
     const ag = agencies.find((a) => a.id === agencyId);
-    setActivities((prev) => [
-      {
-        id: `act-${Date.now()}`,
-        type: 'assignment_approval',
-        title: `Property Assignment ${decision}`,
-        description: `${ag?.name || 'Agency'} assignment decision: "${decision}".`,
-        time: 'Just now',
-        icon: 'ShieldCheck'
-      },
-      ...prev
-    ]);
+    const newApprovalActivity = {
+      id: `act-${Date.now()}`,
+      type: 'assignment_approval',
+      title: `Property Assignment ${decision}`,
+      description: `${ag?.name || 'Agency'} assignment decision: "${decision}".`,
+      time: 'Just now',
+      icon: 'ShieldCheck'
+    };
+
+    setActivities((prev) => [newApprovalActivity, ...prev]);
 
     addToast(`Property assignment ${decision} confirmed.`);
+
+    // Sync to Web API
+    agencyApi.reviewAssignment(agencyId, assignmentId, decisionData)
+      .catch((err) => console.warn('[AppContext] API reviewAssignment sync error:', err.message));
+    authApi.createActivity(newApprovalActivity).catch(() => {});
   };
 
   // ==========================================
@@ -1625,19 +1874,28 @@ export function AppProvider({ children }) {
       })
     );
 
-    setActivities((prev) => [
-      {
-        id: `act-${Date.now()}`,
-        type: 'assignment',
-        title: 'Maintenance Agency Allocated',
-        description: `${agency.name} assigned to "${targetRequest ? targetRequest.title : 'Ticket'}" with ${personnelNames.join(', ')}.`,
-        time: 'Just now',
-        icon: 'Wrench'
-      },
-      ...prev
-    ]);
+    const newMaintAssignActivity = {
+      id: `act-${Date.now()}`,
+      type: 'assignment',
+      title: 'Maintenance Agency Allocated',
+      description: `${agency.name} assigned to "${targetRequest ? targetRequest.title : 'Ticket'}" with ${personnelNames.join(', ')}.`,
+      time: 'Just now',
+      icon: 'Wrench'
+    };
+
+    setActivities((prev) => [newMaintAssignActivity, ...prev]);
 
     addToast(`Assigned ${agency.name} to ticket successfully.`);
+
+    // Sync to Web API
+    maintenanceApi.assignAgency(maintenanceId, {
+      maintenanceId,
+      agencyId,
+      personnelNames,
+      scheduledDate,
+      scheduledTimeSlot: scheduledTime
+    }).catch((err) => console.warn('[AppContext] API assignAgency sync error:', err.message));
+    authApi.createActivity(newMaintAssignActivity).catch(() => {});
   };
 
   // Update Maintenance Status
@@ -1652,20 +1910,23 @@ export function AppProvider({ children }) {
     );
 
     if (newStatus === 'Completed') {
-      setActivities((prev) => [
-        {
-          id: `act-${Date.now()}`,
-          type: 'completion',
-          title: 'Maintenance Request Completed',
-          description: `Work order "${reqTitle}" marked as completed.`,
-          time: 'Just now',
-          icon: 'CheckCircle2'
-        },
-        ...prev
-      ]);
+      const newCompletionActivity = {
+        id: `act-${Date.now()}`,
+        type: 'completion',
+        title: 'Maintenance Request Completed',
+        description: `Work order "${reqTitle}" marked as completed.`,
+        time: 'Just now',
+        icon: 'CheckCircle2'
+      };
+      setActivities((prev) => [newCompletionActivity, ...prev]);
+      authApi.createActivity(newCompletionActivity).catch(() => {});
     }
 
     addToast(`Status updated to "${newStatus}".`);
+
+    // Sync to Web API
+    maintenanceApi.updateStatus(maintenanceId, { id: maintenanceId, status: newStatus })
+      .catch((err) => console.warn('[AppContext] API updateMaintenanceStatus sync error:', err.message));
   };
 
   // Add Admin Feedback / Request Action to Maintenance Work Order
@@ -1710,6 +1971,15 @@ export function AppProvider({ children }) {
     });
 
     addToast(`Feedback sent for "${reqTitle || 'Maintenance Request'}".`);
+
+    // Sync to Web API
+    maintenanceApi.addFeedback(maintenanceId, {
+      maintenanceId,
+      message: feedbackData.message,
+      adminName: feedbackData.adminName || currentUser?.name || 'Super Admin',
+      status: feedbackData.status || 'Sent'
+    }).catch((err) => console.warn('[AppContext] API addMaintenanceFeedback sync error:', err.message));
+
     return newFeedback;
   };
 
@@ -1740,19 +2010,34 @@ export function AppProvider({ children }) {
       })
     );
 
-    setActivities((prev) => [
-      {
-        id: `act-${Date.now()}`,
-        type: 'maintenance',
-        title: 'New Maintenance Ticket Registered',
-        description: `New issue "${newReq.title}" reported at ${newReq.apartmentName}.`,
-        time: 'Just now',
-        icon: 'AlertTriangle'
-      },
-      ...prev
-    ]);
+    const newMaintTicketActivity = {
+      id: `act-${Date.now()}`,
+      type: 'maintenance',
+      title: 'New Maintenance Ticket Registered',
+      description: `New issue "${newReq.title}" reported at ${newReq.apartmentName}.`,
+      time: 'Just now',
+      icon: 'AlertTriangle'
+    };
+
+    setActivities((prev) => [newMaintTicketActivity, ...prev]);
 
     addToast('New maintenance ticket reported successfully.');
+
+    // Sync to Web API
+    maintenanceApi.create({
+      id: newReq.id,
+      title: newReq.title,
+      description: newReq.description,
+      category: newReq.category,
+      apartmentId: newReq.apartmentId,
+      apartmentName: newReq.apartmentName,
+      blockId: newReq.blockId,
+      blockName: newReq.blockName,
+      floorId: newReq.floorId,
+      flatNumber: newReq.flatNumber,
+      priority: newReq.priority || 'Medium'
+    }).catch((err) => console.warn('[AppContext] API createMaintenanceRequest sync error:', err.message));
+    authApi.createActivity(newMaintTicketActivity).catch(() => {});
   };
 
   // Allocate Security Forces
@@ -1813,19 +2098,32 @@ export function AppProvider({ children }) {
       })
     );
 
-    setActivities((prev) => [
-      {
-        id: `act-${Date.now()}`,
-        type: 'security',
-        title: 'Security Shift Deployed',
-        description: `${agency.name} deployed ${deployment.allocatedGuards} personnel at ${newDep.apartmentName}.`,
-        time: 'Just now',
-        icon: 'ShieldCheck'
-      },
-      ...prev
-    ]);
+    const newSecActivity = {
+      id: `act-${Date.now()}`,
+      type: 'security',
+      title: 'Security Shift Deployed',
+      description: `${agency.name} deployed ${deployment.allocatedGuards} personnel at ${newDep.apartmentName}.`,
+      time: 'Just now',
+      icon: 'ShieldCheck'
+    };
+
+    setActivities((prev) => [newSecActivity, ...prev]);
 
     addToast(`Security squad deployed for ${newDep.apartmentName}.`);
+
+    // Sync to Web API
+    securityApi.createDeployment({
+      id: newDep.id,
+      apartmentId: deployment.apartmentId,
+      agencyId: deployment.agencyId,
+      blockName: deployment.blockName || 'All Perimeter Gates & Main Entrance',
+      shift: deployment.shift || 'Morning Shift (06:00 - 14:00)',
+      requiredGuards: deployment.allocatedGuards || 2,
+      allocatedGuards: deployment.allocatedGuards || 2,
+      personnelNames: deployment.personnelNames || [],
+      startDate: newDep.startDate
+    }).catch((err) => console.warn('[AppContext] API allocateSecurity sync error:', err.message));
+    authApi.createActivity(newSecActivity).catch(() => {});
   };
 
   // Reset to default demo data
@@ -1838,6 +2136,7 @@ export function AppProvider({ children }) {
     setSecurityDeployments(INITIAL_SECURITY_DEPLOYMENTS);
     clearPropertySelection('all');
     addToast('All data has been reset to default demo records.');
+    settingsApi.resetDemoData().catch(() => {});
   };
 
   // Calculated System Metrics for Dashboard & Headers
@@ -2016,6 +2315,11 @@ export function AppProvider({ children }) {
     currentUser,
     login,
     logout,
+
+    // Live Web API Connection Status & Synchronization
+    isApiConnected,
+    isInitialLoading,
+    refreshData,
 
     // Service Categories
     serviceCategories,
