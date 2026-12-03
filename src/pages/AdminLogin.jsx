@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { User, Lock, Eye, EyeOff, ShieldCheck, ArrowRight, AlertCircle } from 'lucide-react';
+import { User, Lock, Eye, EyeOff, ArrowRight, AlertCircle } from 'lucide-react';
 import logoImg from '../assets/logo.jpg';
 
 export default function AdminLogin() {
-  const { login, isApiConnected } = useApp();
+  const { login } = useApp();
 
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('admin123');
@@ -137,7 +137,7 @@ export default function AdminLogin() {
               style={{
                 fontSize: '1.625rem',
                 fontWeight: 800,
-                color: 'var(--dark-navy)',
+                color: '#172554',
                 letterSpacing: '-0.03em',
                 marginBottom: '1.25rem'
               }}
@@ -284,61 +284,6 @@ export default function AdminLogin() {
               )}
             </button>
           </form>
-
-          {/* API Backend Status */}
-          <div
-            style={{
-              padding: '0.5rem 0.75rem',
-              backgroundColor: isApiConnected ? '#F0FDF4' : '#FFFBEB',
-              borderRadius: 'var(--radius-md)',
-              border: `1px solid ${isApiConnected ? '#BBF7D0' : '#FDE68A'}`,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              fontSize: '0.75rem'
-            }}
-          >
-            <span style={{ color: isApiConnected ? '#15803D' : '#B45309', fontWeight: 600 }}>
-              Backend API:
-            </span>
-            <span style={{ color: isApiConnected ? '#166534' : '#92400E', fontWeight: 500 }}>
-              {isApiConnected ? '● Connected (http://localhost:5286)' : '○ Standalone / Fallback'}
-            </span>
-          </div>
-
-          {/* Demo Helper Badge */}
-          <div
-            style={{
-              padding: '0.75rem',
-              backgroundColor: '#F8FAFC',
-              borderRadius: 'var(--radius-md)',
-              border: '1px dashed var(--border-color)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              fontSize: '0.75rem'
-            }}
-          >
-            <span className="text-muted">Default admin access:</span>
-            <span style={{ fontWeight: 700, color: 'var(--primary-blue)', fontFamily: 'monospace' }}>
-              admin / admin123
-            </span>
-          </div>
-
-          {/* Footer Security Badge */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.35rem',
-              color: 'var(--text-muted)',
-              fontSize: '0.71875rem'
-            }}
-          >
-            <ShieldCheck size={14} color="var(--success)" />
-            <span>Encrypted Session • Enterprise Security Gateway</span>
-          </div>
         </div>
       </div>
     </div>
