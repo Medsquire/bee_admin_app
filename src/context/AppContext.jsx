@@ -1,13 +1,80 @@
-import React, { createContext, useContext, useState, useMemo, useEffect, useCallback } from 'react';
-import { STORAGE_KEYS } from '../utils/storage';
-import adminApi, {
-  getAuthToken,
-  setAuthToken,
-  clearAuthToken,
-  resolveFileUrl
-} from '../services/adminApi';
+import React, { createContext, useContext, useState, useMemo, useEffect } from 'react';
+import {
+  INITIAL_APARTMENTS,
+  INITIAL_AGENCIES,
+  INITIAL_MAINTENANCE,
+  INITIAL_ACTIVITIES,
+  INITIAL_SECURITY_DEPLOYMENTS
+} from '../data/initialData';
+import {
+  SERVICE_CATEGORIES,
+  PROPERTY_TYPES,
+  PROPERTY_STATUSES,
+  PROPERTY_DOCUMENT_CATEGORIES,
+  BUSINESS_TYPES,
+  AGENT_TYPES,
+  PREFERRED_CONTACT_METHODS,
+  AGENCY_DOCUMENT_TYPES
+} from '../data/constants';
+import {
+  STORAGE_KEYS,
+  loadFromStorage,
+  saveToStorage,
+  resetAllStorage
+} from '../utils/storage';
 
 const AppContext = createContext(null);
+
+// Helper to re-calculate apartment counters accurately
+function recalculateApartmentCounters(aptList) {
+  return aptList.map((apt) => {
+    let totalFlats = 0;
+    let occupiedFlats = 0;
+    let vacantFlats = 0;
+    let totalFloors = 0;
+
+    (apt.blocks || []).forEach((block) => {
+      let bOcc = 0;
+      let bVac = 0;
+      const floors = block.floors || [];
+      totalFloors += floors.length;
+
+      floors.forEach((floor) => {
+        let fOcc = 0;
+        let fVac = 0;
+        (floor.flats || []).forEach((flat) => {
+          if (flat.status === 'Occupied') {
+            fOcc++;
+          } else {
+            fVac++;
+          }
+        });
+        floor.occupiedFlats = fOcc;
+        floor.vacantFlats = fVac;
+        floor.totalFlats = fOcc + fVac;
+        bOcc += fOcc;
+        bVac += fVac;
+      });
+
+      block.occupiedFlats = bOcc;
+      block.vacantFlats = bVac;
+      block.flatsCount = bOcc + bVac;
+      block.floorsCount = floors.length;
+      totalFlats += block.flatsCount;
+      occupiedFlats += bOcc;
+      vacantFlats += bVac;
+    });
+
+    return {
+      ...apt,
+      totalBlocks: (apt.blocks || []).length,
+      totalFloors: Math.max(totalFloors, apt.totalFloors || 0),
+      totalFlats,
+      occupiedFlats,
+      vacantFlats
+    };
+  });
+}
 
 const DEFAULT_ADMIN = {
   id: 'usr-1',
@@ -829,35 +896,33 @@ export function AppProvider({ children }) {
   }, [isAuthenticated, propertyDocumentsModal.isOpen, propertyDocumentsModal.propertyId, hydratePropertyDetail]);
 
   useEffect(() => {
-    if (isAuthenticated && rwaModalApartmentId) {
-      hydratePropertyDetail(rwaModalApartmentId);
+    saveToStorage(STORAGE_KEYS.SECURITY, securityDeployments);
+  }, [securityDeployments]);
+
+  // Authentication State strictly adhering to Requirement 3
+  const DEFAULT_ADMIN = {
+    name: 'Sarah Jenkins',
+    role: 'Super Admin',
+    initials: 'SJ',
+    email: 'sarah.jenkins@beeproperty.com',
+    phone: '+91 9876543210',
+    title: 'Super Admin'
+  };
+
+  const [isAuthenticated, setIsAuthenticated] = useState(() => {
+    return sessionStorage.getItem('bee_admin_auth') === 'true';
+  });
+
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      const stored = sessionStorage.getItem('bee_admin_user');
+      return stored ? JSON.parse(stored) : DEFAULT_ADMIN;
+    } catch {
+      return DEFAULT_ADMIN;
     }
-  }, [isAuthenticated, rwaModalApartmentId, hydratePropertyDetail]);
+  });
 
-  useEffect(() => {
-    if (isAuthenticated && agencyDetailModalId) {
-      hydrateAgencyDetail(agencyDetailModalId);
-    }
-  }, [isAuthenticated, agencyDetailModalId, hydrateAgencyDetail]);
-
-  useEffect(() => {
-    if (isAuthenticated && agencyOnboardingModal.isOpen && agencyOnboardingModal.mode === 'edit' && agencyOnboardingModal.agencyId) {
-      hydrateAgencyDetail(agencyOnboardingModal.agencyId);
-    }
-  }, [isAuthenticated, agencyOnboardingModal.isOpen, agencyOnboardingModal.mode, agencyOnboardingModal.agencyId, hydrateAgencyDetail]);
-
-  const maintenanceModalTicketId = maintenanceDetailModalRequest?.id;
-  useEffect(() => {
-    if (isAuthenticated && maintenanceModalTicketId) {
-      hydrateMaintenanceDetail(maintenanceModalTicketId);
-    }
-  }, [isAuthenticated, maintenanceModalTicketId, hydrateMaintenanceDetail]);
-
-  // ==========================================
-  // AUTHENTICATION ACTIONS
-  // ==========================================
-
-  const login = async (username, password) => {
+  const login = (username, password) => {
     const trimmedUser = (username || '').trim();
     const trimmedPass = (password || '').trim();
 
@@ -866,6 +931,35 @@ export function AppProvider({ children }) {
     }
     if (!trimmedPass) {
       return { success: false, error: 'Please enter your admin password.' };
+    }
+
+    // Try real backend Web API authentication first
+    try {
+      const authData = await authApi.login({ username: trimmedUser, password: trimmedPass });
+      if (authData && authData.user) {
+        const adminData = {
+          name: authData.user.name || 'Super Admin',
+          role: authData.user.role || 'Super Admin',
+          initials: authData.user.initials || 'SA',
+          email: authData.user.email || trimmedUser,
+          phone: authData.user.phone || '+91 9876543210',
+          title: authData.user.title || 'Super Admin'
+        };
+        sessionStorage.setItem('bee_admin_auth', 'true');
+        sessionStorage.setItem('bee_admin_user', JSON.stringify(adminData));
+        setCurrentUser(adminData);
+        setIsAuthenticated(true);
+        setActivePage('dashboard');
+        setIsApiConnected(true);
+        refreshData();
+        addToast(`Welcome back, ${adminData.name}. Authenticated via Bee Web API.`);
+        return { success: true };
+      }
+    } catch (apiErr) {
+      console.warn('[AppContext] Backend login attempt:', apiErr.message);
+      if (apiErr.status === 401) {
+        return { success: false, error: apiErr.message || 'Invalid username or password.' };
+      }
     }
 
     try {
@@ -888,7 +982,9 @@ export function AppProvider({ children }) {
       setCurrentUser(userObj);
       setIsAuthenticated(true);
       setActivePage('dashboard');
-      addToast(`Welcome back, ${userObj.name}. Authenticated as ${userObj.role}.`);
+      addToast('Welcome back, Sarah Jenkins. Authenticated as Super Admin.');
+      return { success: true };
+    }
 
       await loadInitialData();
       return { success: true, user: userObj };
@@ -941,23 +1037,16 @@ export function AppProvider({ children }) {
       addToast(`Service category "${trimmed}" already exists.`, 'warning');
       return existing;
     }
-
-    try {
-      const created = await adminApi.createServiceCategory({
-        name: trimmed,
-        description: description.trim(),
-        status: status || 'Active'
-      });
-      const normalized = normalizeServiceCategory(
-        created || { id: `sc-${Date.now()}`, name: trimmed, description: description.trim(), status }
-      );
-      setServiceCategories((prev) => [...prev, normalized]);
-      addToast(`Service category "${trimmed}" created successfully.`);
-      return normalized;
-    } catch (err) {
-      addToast(err.message || 'Failed to create service category.', 'error');
-      return null;
-    }
+    const newCat = {
+      id: `sc-${Date.now()}`,
+      name: trimmed,
+      description: description.trim(),
+      status: status || 'Active',
+      isPredefined: false
+    };
+    setServiceCategories((prev) => [...prev, newCat]);
+    addToast(`Service category "${trimmed}" created successfully.`);
+    return newCat;
   };
 
   const allCategoryNames = useMemo(() => {
@@ -966,51 +1055,35 @@ export function AppProvider({ children }) {
       .map((c) => c.name);
   }, [serviceCategories]);
 
-  const updateServiceCategory = async (id, updatedFields) => {
-    const current = serviceCategories.find((c) => c.id === id);
-    if (!current) return false;
-    const payload = {
-      name: (updatedFields.name !== undefined ? updatedFields.name : current.name).trim(),
-      description: (updatedFields.description !== undefined
-        ? updatedFields.description
-        : current.description || ''
-      ).trim(),
-      status: updatedFields.status !== undefined ? updatedFields.status : current.status
-    };
-
-    try {
-      const updated = await adminApi.updateServiceCategory(id, payload);
-      setServiceCategories((prev) =>
-        prev.map((cat) =>
-          cat.id === id
-            ? normalizeServiceCategory({ ...cat, ...payload, ...(updated || {}) })
-            : cat
-        )
-      );
-      addToast('Service category updated successfully.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to update service category.', 'error');
-      return false;
-    }
+  const updateServiceCategory = (id, updatedFields) => {
+    setServiceCategories((prev) =>
+      prev.map((cat) => {
+        if (cat.id === id) {
+          return {
+            ...cat,
+            ...updatedFields,
+            name: updatedFields.name !== undefined ? updatedFields.name.trim() : cat.name,
+            description: updatedFields.description !== undefined ? updatedFields.description.trim() : cat.description,
+            status: updatedFields.status !== undefined ? updatedFields.status : cat.status
+          };
+        }
+        return cat;
+      })
+    );
+    addToast('Service category updated successfully.');
   };
 
-  const toggleServiceCategoryStatus = async (id) => {
-    const target = serviceCategories.find((c) => c.id === id);
-    if (!target) return false;
-    try {
-      const updated = await adminApi.toggleServiceCategoryStatus(id);
-      const nextStatus =
-        updated?.status || (target.status === 'Active' ? 'Inactive' : 'Active');
-      setServiceCategories((prev) =>
-        prev.map((cat) => (cat.id === id ? { ...cat, status: nextStatus } : cat))
-      );
-      addToast(`Service category "${target.name}" is now ${nextStatus}.`);
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to toggle service category status.', 'error');
-      return false;
-    }
+  const toggleServiceCategoryStatus = (id) => {
+    setServiceCategories((prev) =>
+      prev.map((cat) => {
+        if (cat.id === id) {
+          const nextStatus = cat.status === 'Active' ? 'Inactive' : 'Active';
+          addToast(`Service category "${cat.name}" is now ${nextStatus}.`);
+          return { ...cat, status: nextStatus };
+        }
+        return cat;
+      })
+    );
   };
 
   const deleteServiceCategory = async (id) => {
@@ -1023,16 +1096,14 @@ export function AppProvider({ children }) {
       );
       return false;
     }
-    try {
-      await adminApi.deleteServiceCategory(id);
-      setServiceCategories((prev) => prev.filter((c) => c.id !== id));
-      addToast(`Service category "${target.name}" removed.`);
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to delete service category.', 'error');
-      return false;
-    }
+    setServiceCategories((prev) => prev.filter((c) => c.id !== id));
+    addToast(`Service category "${target.name}" removed.`);
   };
+
+  const [addServiceCategoryModal, setAddServiceCategoryModal] = useState({
+    isOpen: false,
+    onCategoryAdded: null
+  });
 
   // ==========================================
   // MASTER LOOKUPS CONFIGURATION ACTIONS
@@ -1208,42 +1279,31 @@ export function AppProvider({ children }) {
     );
   };
 
-  // ==========================================
-  // ADMIN PROFILE & PREFERENCES
-  // ==========================================
-
-  const updateAdminProfile = async ({ name, email, role, phone, title }) => {
+  // Admin Profile & Account Management
+  const updateAdminProfile = ({ name, email, role, phone, title }) => {
     const trimmedName = (name || currentUser.name).trim();
     const trimmedEmail = (email || currentUser.email).trim();
-    const nextTitle = (title || role || currentUser.title || currentUser.role || 'Super Admin').trim();
-    const nextPhone = (phone || currentUser.phone || '').trim();
+    const initials = trimmedName
+      .split(' ')
+      .map((part) => part[0])
+      .filter(Boolean)
+      .slice(0, 2)
+      .join('')
+      .toUpperCase() || 'SJ';
 
-    try {
-      const updatedUser = await adminApi.updateProfile({
-        name: trimmedName,
-        email: trimmedEmail,
-        phone: nextPhone,
-        title: nextTitle
-      });
-      const normalized = normalizeUser(
-        updatedUser || {
-          ...currentUser,
-          name: trimmedName,
-          email: trimmedEmail,
-          phone: nextPhone,
-          title: nextTitle,
-          role: role || nextTitle
-        },
-        trimmedEmail
-      );
-      setCurrentUser(normalized);
-      sessionStorage.setItem('bee_admin_user', JSON.stringify(normalized));
-      addToast('Admin profile details updated successfully.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to update admin profile.', 'error');
-      return false;
-    }
+    const updated = {
+      ...currentUser,
+      name: trimmedName,
+      email: trimmedEmail,
+      initials,
+      role: (role || currentUser.role || 'Super Admin').trim(),
+      phone: (phone || currentUser.phone || '+91 9876543210').trim(),
+      title: (title || currentUser.title || 'Super Admin').trim()
+    };
+    setCurrentUser(updated);
+    sessionStorage.setItem('bee_admin_user', JSON.stringify(updated));
+    addToast('Admin profile details updated successfully.');
+    return true;
   };
 
   const changeAdminPassword = async ({ currentPassword, newPassword, confirmPassword }) => {
@@ -1259,23 +1319,40 @@ export function AppProvider({ children }) {
       addToast('New passwords do not match. Please verify.', 'warning');
       return false;
     }
-
-    try {
-      await adminApi.changePassword({
-        currentPassword,
-        newPassword,
-        confirmPassword
-      });
-      addToast('Admin password changed successfully.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to change password.', 'error');
-      return false;
-    }
+    sessionStorage.setItem('bee_admin_custom_password', newPassword);
+    addToast('Admin password changed successfully.');
+    return true;
   };
 
-  const updateAppPreferences = async (newPrefs) => {
-    const merged = { ...appPreferences, ...newPrefs };
+  // Application Preferences
+  const DEFAULT_APP_PREFERENCES = {
+    defaultRequestStatus: 'Pending Review',
+    defaultRequestPriority: 'Normal',
+    notificationEmail: true,
+    notificationSms: true,
+    notificationSlaBreach: true,
+    dateFormat: 'DD/MM/YYYY',
+    timeFormat: '12-Hour (AM/PM)',
+    currency: 'INR (₹)',
+    itemsPerPage: '10',
+    autoRefreshInterval: '60s'
+  };
+
+  const [appPreferences, setAppPreferences] = useState(() => {
+    return loadFromStorage(STORAGE_KEYS.APP_PREFERENCES, DEFAULT_APP_PREFERENCES);
+  });
+
+  useEffect(() => {
+    saveToStorage(STORAGE_KEYS.APP_PREFERENCES, appPreferences);
+  }, [appPreferences]);
+
+  const updateAppPreferences = (newPrefs) => {
+    setAppPreferences((prev) => ({ ...prev, ...newPrefs }));
+    addToast('Application preferences saved.');
+  };
+
+  // Theme State (Dark / Light Mode)
+  const [theme, setThemeState] = useState(() => {
     try {
       const saved = await adminApi.updatePreferences({
         theme: merged.theme || theme,
@@ -1403,362 +1480,387 @@ export function AppProvider({ children }) {
 
     return {
       code,
-      name: data.name,
-      tagline: data.tagline || 'Residential Community',
-      propertyType: data.propertyType || 'Residential Apartment',
-      status: data.status || 'Active - Optimal',
-      address: data.address || '',
-      address2: data.address2 || '',
-      city: data.city || 'Hyderabad',
-      state: data.state || 'Telangana',
-      zip: data.zip || '500032',
-      country: data.country || 'India',
-      mapLink: data.mapLink || '',
-      latitude: data.latitude !== undefined && data.latitude !== '' ? Number(data.latitude) : null,
-      longitude: data.longitude !== undefined && data.longitude !== '' ? Number(data.longitude) : null,
-      image: data.image || '/Images/bee-community-master.jpg',
-      additionalImages: Array.isArray(data.additionalImages) ? data.additionalImages : [],
-      builtYear: Number(data.builtYear) || new Date().getFullYear(),
-      registrationNumber: data.registrationNumber || `REG-${code}-2026`,
-      landArea: data.landArea || '12.0 Acres',
-      description: data.description || 'Master community registered with Bee Property.',
-      propertyManager: data.propertyManager || 'Admin Operations Desk',
-      propertyManagerContact: data.propertyManagerContact || '+91 9811001122',
-      emergencyContact: data.emergencyContact || '+91 9811191100',
-      internalNotes: data.internalNotes || '',
-      rwaStatus: data.rwaStatus || 'Not Registered',
-      blocks,
-      documents
+      name: newPropertyData.name,
+      propertyType: newPropertyData.propertyType || 'Residential Apartment',
+      tagline: newPropertyData.tagline || 'Residential Community',
+      address: newPropertyData.address || '',
+      address2: newPropertyData.address2 || '',
+      city: newPropertyData.city || 'Hyderabad',
+      state: newPropertyData.state || 'Telangana',
+      zip: newPropertyData.zip || '500032',
+      country: newPropertyData.country || 'India',
+      mapLink: newPropertyData.mapLink || '',
+      image: newPropertyData.image || '/Images/bee-community-master.jpg',
+      additionalImages: newPropertyData.additionalImages || [],
+      builtYear: Number(newPropertyData.builtYear) || new Date().getFullYear(),
+      registrationNumber: newPropertyData.registrationNumber || `REG-${code}-2026`,
+      landArea: newPropertyData.landArea || '12.0 Acres',
+      description: newPropertyData.description || 'Master community registered with Bee Property.',
+      propertyManager: newPropertyData.propertyManager || 'Admin Operations Desk',
+      propertyManagerContact: newPropertyData.propertyManagerContact || '+91 9811001122',
+      emergencyContact: newPropertyData.emergencyContact || '+91 9811191100',
+      internalNotes: newPropertyData.internalNotes || '',
+      status: newPropertyData.status || 'Active - Optimal',
+      activeMaintenance: 0,
+      rwaStatus: newPropertyData.rwaStatus || 'Not Registered',
+      rwa: null,
+      blocks: newPropertyData.blocks || [],
+      documents: newPropertyData.documents || []
     };
+
+    setApartments((prev) => {
+      const updated = [newApt, ...prev];
+      return recalculateApartmentCounters(updated);
+    });
+
+    setActivities((prev) => [
+      {
+        id: `act-${Date.now()}`,
+        type: 'property',
+        title: 'New Property Registered',
+        description: `"${newApt.name}" (${newApt.code}) was registered with ${newApt.blocks.length} blocks.`,
+        time: 'Just now',
+        icon: 'Building2'
+      },
+      ...prev
+    ]);
+
+    addToast(`Property "${newApt.name}" registered successfully.`);
+    return id;
   };
 
-  const addProperty = async (newPropertyData) => {
-    try {
-      const payload = buildPropertyCommandPayload(newPropertyData);
-      const created = await adminApi.createProperty(payload);
-      const normalized = normalizeProperty(created);
-      if (normalized) {
-        setApartments((prev) => [normalized, ...prev]);
-      }
-      addToast(`Property "${normalized?.name || payload.name}" registered successfully.`);
-      await refreshDashboardAndActivities();
-      return normalized?.id || null;
-    } catch (err) {
-      addToast(err.message || 'Failed to register property.', 'error');
-      return null;
-    }
+  // Update existing property
+  const updateProperty = (propertyId, updatedData) => {
+    setApartments((prev) => {
+      const updated = prev.map((apt) => {
+        if (apt.id !== propertyId) return apt;
+        return {
+          ...apt,
+          ...updatedData,
+          // Preserve existing blocks if not explicitly modified
+          blocks: updatedData.blocks || apt.blocks,
+          // Preserve documents if not explicitly modified
+          documents: updatedData.documents || apt.documents
+        };
+      });
+      return recalculateApartmentCounters(updated);
+    });
+
+    setActivities((prev) => [
+      {
+        id: `act-${Date.now()}`,
+        type: 'property',
+        title: 'Property Information Updated',
+        description: `Updated property details for ${updatedData.name || 'Property'}.`,
+        time: 'Just now',
+        icon: 'Building2'
+      },
+      ...prev
+    ]);
+
+    addToast('Property details updated successfully.');
   };
 
-  const updateProperty = async (propertyId, updatedData) => {
-    try {
-      const payload = buildPropertyCommandPayload(updatedData);
-      const updated = await adminApi.updateProperty(propertyId, payload);
-      const normalized = normalizeProperty(updated);
-      if (normalized) {
-        setApartments((prev) =>
-          prev.map((apt) => (apt.id === propertyId ? normalized : apt))
-        );
-      } else {
-        await hydratePropertyDetail(propertyId);
-      }
-      addToast('Property details updated successfully.');
-      await refreshDashboardAndActivities();
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to update property.', 'error');
-      return false;
-    }
-  };
-
-  const deleteProperty = async (propertyId) => {
+  // Delete property
+  const deleteProperty = (propertyId) => {
     const apt = apartments.find((a) => a.id === propertyId);
-    try {
-      await adminApi.deleteProperty(propertyId);
-      setApartments((prev) => prev.filter((a) => a.id !== propertyId));
-      if (selectedApartmentId === propertyId) {
-        clearPropertySelection('all');
+    setApartments((prev) => prev.filter((a) => a.id !== propertyId));
+    if (selectedApartmentId === propertyId) {
+      clearPropertySelection('all');
+    }
+    addToast(`Property "${apt?.name || 'Selected'}" removed.`);
+  };
+
+  // Add block to apartment
+  const addBlock = (apartmentId, blockData) => {
+    const blockId = `${apartmentId}-B${Date.now().toString().slice(-4)}`;
+    const floorsCount = Number(blockData.floorsCount) || 4;
+    const flatsPerFloor = Number(blockData.flatsPerFloor) || 4;
+
+    // Generate floors and flats for this block
+    const floors = [];
+    for (let f = 1; f <= floorsCount; f++) {
+      const floorId = `${blockId}-F${f}`;
+      const flats = [];
+      for (let fl = 1; fl <= flatsPerFloor; fl++) {
+        const flatNumber = `${f}${fl < 10 ? '0' : ''}${fl}`;
+        flats.push({
+          number: flatNumber,
+          status: 'Vacant',
+          residentType: null,
+          residentName: null,
+          phone: null,
+          email: null,
+          activeMaintenance: 0
+        });
       }
-      addToast(`Property "${apt?.name || 'Selected'}" removed.`);
-      await refreshDashboardAndActivities();
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to delete property.', 'error');
-      return false;
-    }
-  };
-
-  const addBlock = async (apartmentId, blockData) => {
-    try {
-      await adminApi.addBlock(apartmentId, {
-        name: blockData.name,
-        wing: blockData.wing || '',
-        floorsCount: Number(blockData.floorsCount) || 4,
-        flatsPerFloor: Number(blockData.flatsPerFloor) || 4,
-        elevators: Number(blockData.elevators) || 2,
-        powerBackup: blockData.powerBackup || '100% DG Backed',
-        security: blockData.security || 'Biometric + CCTV',
-        status: blockData.status || 'Operational'
+      floors.push({
+        id: floorId,
+        floorNumber: f,
+        name: `Floor ${f}`,
+        totalFlats: flatsPerFloor,
+        occupiedFlats: 0,
+        vacantFlats: flatsPerFloor,
+        activeMaintenance: 0,
+        flats
       });
-      await hydratePropertyDetail(apartmentId);
-      await refreshDashboardAndActivities();
-      addToast(`Block "${blockData.name}" added successfully.`);
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to add block.', 'error');
-      return false;
     }
-  };
 
-  const updateBlock = async (apartmentId, blockId, blockData) => {
-    try {
-      const existingBlock = apartments
-        .find((a) => a.id === apartmentId)
-        ?.blocks?.find((b) => b.id === blockId);
+    const newBlock = {
+      id: blockId,
+      code: `Block-${blockData.name.split(' ')[0]}`,
+      name: blockData.name,
+      floorsCount,
+      flatsCount: floorsCount * flatsPerFloor,
+      occupiedFlats: 0,
+      vacantFlats: floorsCount * flatsPerFloor,
+      activeMaintenance: 0,
+      status: blockData.status || 'Operational',
+      assignedAgencies: [],
+      floors
+    };
 
-      await adminApi.updateBlock(apartmentId, blockId, {
-        name: blockData.name,
-        wing: blockData.wing ?? existingBlock?.wing ?? '',
-        elevators: Number(blockData.elevators ?? existingBlock?.elevators) || 2,
-        powerBackup: blockData.powerBackup ?? existingBlock?.powerBackup ?? '100% DG Backed',
-        security: blockData.security ?? existingBlock?.security ?? 'Biometric + CCTV',
-        status: blockData.status || 'Operational'
+    setApartments((prev) => {
+      const updated = prev.map((apt) => {
+        if (apt.id !== apartmentId) return apt;
+        return {
+          ...apt,
+          blocks: [...(apt.blocks || []), newBlock]
+        };
       });
-      await hydratePropertyDetail(apartmentId);
-      addToast('Block details updated.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to update block.', 'error');
-      return false;
-    }
+      return recalculateApartmentCounters(updated);
+    });
+
+    setActivities((prev) => [
+      {
+        id: `act-${Date.now()}`,
+        type: 'property',
+        title: 'New Tower/Block Added',
+        description: `Added "${newBlock.name}" with ${floorsCount} floors to property.`,
+        time: 'Just now',
+        icon: 'Layers'
+      },
+      ...prev
+    ]);
+
+    addToast(`Block "${newBlock.name}" added successfully.`);
   };
 
-  const deleteBlock = async (apartmentId, blockId) => {
-    try {
-      await adminApi.deleteBlock(apartmentId, blockId);
-      await hydratePropertyDetail(apartmentId);
-      if (selectedBlockId === blockId) {
-        setSelectedBlockId(null);
-        setSelectedFloorId(null);
-      }
-      await refreshDashboardAndActivities();
-      addToast('Block removed.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to delete block.', 'error');
-      return false;
-    }
-  };
-
-  const addFloor = async (apartmentId, blockId, floorData) => {
-    try {
-      const apt = apartments.find((a) => a.id === apartmentId);
-      const block = apt?.blocks?.find((b) => b.id === blockId);
-      const nextFloorNum =
-        Number(floorData.floorNumber) || (block?.floors?.length || 0) + 1;
-
-      await adminApi.addFloor(apartmentId, blockId, {
-        floorNumber: nextFloorNum,
-        name: floorData.name || `Floor ${nextFloorNum}`,
-        flatsCount: Number(floorData.flatsCount) || 4
+  // Update block
+  const updateBlock = (apartmentId, blockId, blockData) => {
+    setApartments((prev) => {
+      const updated = prev.map((apt) => {
+        if (apt.id !== apartmentId) return apt;
+        const updatedBlocks = apt.blocks.map((b) => {
+          if (b.id !== blockId) return b;
+          return { ...b, ...blockData };
+        });
+        return { ...apt, blocks: updatedBlocks };
       });
-      await hydratePropertyDetail(apartmentId);
-      await refreshDashboardAndActivities();
-      addToast('New floor and flats configured successfully.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to add floor.', 'error');
-      return false;
-    }
+      return recalculateApartmentCounters(updated);
+    });
+    addToast('Block details updated.');
   };
 
-  const deleteFloor = async (apartmentId, blockId, floorId) => {
-    try {
-      await adminApi.deleteFloor(apartmentId, blockId, floorId);
-      await hydratePropertyDetail(apartmentId);
-      if (selectedFloorId === floorId) {
-        setSelectedFloorId(null);
-      }
-      await refreshDashboardAndActivities();
-      addToast('Floor removed.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to delete floor.', 'error');
-      return false;
-    }
-  };
-
-  const addFlat = async (apartmentId, blockId, floorId, flatData) => {
-    try {
-      await adminApi.addFlat(apartmentId, blockId, floorId, {
-        number: String(flatData.number),
-        status: flatData.status || 'Vacant',
-        bhkType: flatData.bhkType || null,
-        carpetAreaSqFt: flatData.carpetAreaSqFt ? Number(flatData.carpetAreaSqFt) : null,
-        residentType: flatData.status === 'Occupied' ? flatData.residentType : null,
-        residentName: flatData.status === 'Occupied' ? flatData.residentName : null,
-        phone: flatData.status === 'Occupied' ? flatData.phone : null,
-        email: flatData.status === 'Occupied' ? flatData.email : null
+  // Delete block
+  const deleteBlock = (apartmentId, blockId) => {
+    setApartments((prev) => {
+      const updated = prev.map((apt) => {
+        if (apt.id !== apartmentId) return apt;
+        return {
+          ...apt,
+          blocks: apt.blocks.filter((b) => b.id !== blockId)
+        };
       });
-      await hydratePropertyDetail(apartmentId);
-      await refreshDashboardAndActivities();
-      addToast(`Flat ${flatData.number} added successfully.`);
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to add flat.', 'error');
-      return false;
+      return recalculateApartmentCounters(updated);
+    });
+    if (selectedBlockId === blockId) {
+      setSelectedBlockId(null);
+      setSelectedFloorId(null);
     }
+    addToast('Block removed.');
   };
 
-  const deleteFlat = async (apartmentId, blockId, floorId, flatNumber) => {
-    try {
-      await adminApi.deleteFlat(apartmentId, blockId, floorId, flatNumber);
-      await hydratePropertyDetail(apartmentId);
-      await refreshDashboardAndActivities();
-      addToast(`Flat ${flatNumber} removed.`);
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to remove flat.', 'error');
-      return false;
-    }
+  // Add Floor to block
+  const addFloor = (apartmentId, blockId, floorData) => {
+    setApartments((prev) => {
+      const updated = prev.map((apt) => {
+        if (apt.id !== apartmentId) return apt;
+        const updatedBlocks = apt.blocks.map((block) => {
+          if (block.id !== blockId) return block;
+          const nextFloorNum = (block.floors?.length || 0) + 1;
+          const floorId = `${blockId}-F${nextFloorNum}`;
+          const flatsPerFloor = Number(floorData.flatsCount) || 4;
+          const flats = [];
+          for (let fl = 1; fl <= flatsPerFloor; fl++) {
+            const flatNum = `${nextFloorNum}${fl < 10 ? '0' : ''}${fl}`;
+            flats.push({
+              number: flatNum,
+              status: 'Vacant',
+              residentType: null,
+              residentName: null,
+              phone: null,
+              email: null,
+              activeMaintenance: 0
+            });
+          }
+
+          const newFloor = {
+            id: floorId,
+            floorNumber: nextFloorNum,
+            name: floorData.name || `Floor ${nextFloorNum}`,
+            totalFlats: flatsPerFloor,
+            occupiedFlats: 0,
+            vacantFlats: flatsPerFloor,
+            activeMaintenance: 0,
+            flats
+          };
+
+          return {
+            ...block,
+            floors: [...(block.floors || []), newFloor]
+          };
+        });
+        return { ...apt, blocks: updatedBlocks };
+      });
+      return recalculateApartmentCounters(updated);
+    });
+    addToast('New floor and flats configured successfully.');
   };
 
-  const updateFlatResident = async (apartmentId, blockId, floorId, flatNumber, residentData) => {
-    try {
-      const payload = {
-        status: residentData.status,
-        residentType: residentData.status === 'Occupied' ? residentData.residentType : null,
-        residentName: residentData.status === 'Occupied' ? residentData.residentName : null,
-        phone: residentData.status === 'Occupied' ? residentData.phone : null,
-        email: residentData.status === 'Occupied' ? residentData.email : null
-      };
-      await adminApi.updateFlatResident(apartmentId, blockId, floorId, flatNumber, payload);
-      await hydratePropertyDetail(apartmentId);
-      setFlatDetailModalData((prev) =>
-        prev &&
-        prev.apartment.id === apartmentId &&
-        prev.block.id === blockId &&
-        String(prev.flat.number) === String(flatNumber)
-          ? { ...prev, flat: { ...prev.flat, ...payload } }
-          : prev
-      );
-      await refreshDashboardAndActivities();
-      addToast(`Flat ${flatNumber} resident record updated successfully.`);
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to update flat resident.', 'error');
-      return false;
-    }
+  // Add Flat to floor
+  const addFlat = (apartmentId, blockId, floorId, flatData) => {
+    setApartments((prev) => {
+      const updated = prev.map((apt) => {
+        if (apt.id !== apartmentId) return apt;
+        const updatedBlocks = apt.blocks.map((block) => {
+          if (block.id !== blockId) return block;
+          const updatedFloors = block.floors.map((floor) => {
+            if (floor.id !== floorId) return floor;
+            const newFlat = {
+              number: flatData.number,
+              status: flatData.status || 'Vacant',
+              residentType: flatData.residentType || null,
+              residentName: flatData.residentName || null,
+              phone: flatData.phone || null,
+              email: flatData.email || null,
+              activeMaintenance: 0
+            };
+            return {
+              ...floor,
+              flats: [...(floor.flats || []), newFlat]
+            };
+          });
+          return { ...block, floors: updatedFloors };
+        });
+        return { ...apt, blocks: updatedBlocks };
+      });
+      return recalculateApartmentCounters(updated);
+    });
+    addToast(`Flat ${flatData.number} added successfully.`);
+  };
+
+  // Update Flat resident & occupancy
+  const updateFlatResident = (apartmentId, blockId, floorId, flatNumber, residentData) => {
+    setApartments((prev) => {
+      const updated = prev.map((apt) => {
+        if (apt.id !== apartmentId) return apt;
+
+        const updatedBlocks = apt.blocks.map((block) => {
+          if (block.id !== blockId) return block;
+
+          const updatedFloors = block.floors.map((floor) => {
+            if (floor.id !== floorId) return floor;
+
+            const updatedFlats = floor.flats.map((flat) => {
+              if (flat.number !== flatNumber) return flat;
+              return {
+                ...flat,
+                ...residentData
+              };
+            });
+
+            return { ...floor, flats: updatedFlats };
+          });
+
+          return { ...block, floors: updatedFloors };
+        });
+
+        return { ...apt, blocks: updatedBlocks };
+      });
+
+      return recalculateApartmentCounters(updated);
+    });
+
+    addToast(`Flat ${flatNumber} resident record updated successfully.`);
   };
 
   // Property Documents Actions
-  const addPropertyDocument = async (apartmentId, docData) => {
-    try {
-      const created = await adminApi.addPropertyDocument(apartmentId, {
-        name: docData.name,
-        category: docData.category,
-        fileUrl: docData.rawFileUrl || docData.fileUrl || '',
-        fileType: docData.fileType || 'application/pdf',
-        fileSize: docData.fileSize || '2.4 MB',
-        fileSizeBytes: Number(docData.fileSizeBytes) || 0,
-        description: docData.description || ''
-      });
-      await hydratePropertyDetail(apartmentId);
-      addToast(`Document "${created?.name || docData.name}" uploaded successfully.`);
-      return created || true;
-    } catch (err) {
-      addToast(err.message || 'Failed to upload property document.', 'error');
-      return null;
-    }
+  const addPropertyDocument = (apartmentId, docData) => {
+    const newDoc = {
+      id: `doc-${Date.now()}`,
+      uploadDate: new Date().toISOString().split('T')[0],
+      fileType: docData.fileType || 'application/pdf',
+      fileSize: docData.fileSize || '2.4 MB',
+      ...docData
+    };
+
+    setApartments((prev) =>
+      prev.map((apt) => {
+        if (apt.id !== apartmentId) return apt;
+        return {
+          ...apt,
+          documents: [newDoc, ...(apt.documents || [])]
+        };
+      })
+    );
+
+    addToast(`Document "${newDoc.name}" uploaded successfully.`);
   };
 
-  const deletePropertyDocument = async (apartmentId, docId) => {
-    try {
-      await adminApi.deletePropertyDocument(apartmentId, docId);
-      await hydratePropertyDetail(apartmentId);
-      addToast('Document removed.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to delete property document.', 'error');
-      return false;
-    }
+  const deletePropertyDocument = (apartmentId, docId) => {
+    setApartments((prev) =>
+      prev.map((apt) => {
+        if (apt.id !== apartmentId) return apt;
+        return {
+          ...apt,
+          documents: (apt.documents || []).filter((d) => d.id !== docId)
+        };
+      })
+    );
+    addToast('Document removed.');
   };
 
   // RWA Management Actions
-  const updateRWA = async (apartmentId, rwaData) => {
-    try {
-      await adminApi.savePropertyRwa(apartmentId, {
-        status: rwaData.status || 'Active',
-        name: rwaData.name || '',
-        regNumber: rwaData.regNumber || '',
-        regDate: rwaData.regDate || '',
-        president: rwaData.president || '',
-        secretary: rwaData.secretary || '',
-        treasurer: rwaData.treasurer || '',
-        contactPhone: rwaData.contactPhone || '',
-        contactEmail: rwaData.contactEmail || '',
-        officeHours: rwaData.officeHours || '',
-        username: rwaData.credentials?.username || rwaData.username || '',
-        password: rwaData.credentials?.passwordHash || rwaData.password || '',
-        committee: (rwaData.committee || []).map((m) => ({
-          id: m.id,
-          propertyId: apartmentId,
-          name: m.name,
-          role: m.role,
-          flat: m.flat || '',
-          phone: m.phone || '',
-          email: m.email || ''
-        }))
-      });
-      await hydratePropertyDetail(apartmentId);
-      await refreshDashboardAndActivities();
-      addToast('RWA Association information updated successfully.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to update RWA details.', 'error');
-      return false;
-    }
-  };
+  const updateRWA = (apartmentId, rwaData) => {
+    setApartments((prev) =>
+      prev.map((apt) => {
+        if (apt.id !== apartmentId) return apt;
+        return {
+          ...apt,
+          rwaStatus: rwaData.status,
+          rwa: {
+            ...rwaData,
+            totalMembers: (rwaData.committee ? rwaData.committee.length : 0) + 3
+          }
+        };
+      })
+    );
 
-  const updateRwaStatus = async (apartmentId, status) => {
-    try {
-      await adminApi.updatePropertyRwaStatus(apartmentId, status);
-      await hydratePropertyDetail(apartmentId);
-      addToast(`RWA status updated to ${status}.`);
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to update RWA status.', 'error');
-      return false;
-    }
-  };
+    const apt = apartments.find((a) => a.id === apartmentId);
+    setActivities((prev) => [
+      {
+        id: `act-${Date.now()}`,
+        type: 'rwa',
+        title: 'RWA Association Record Updated',
+        description: `${apt ? apt.name : 'Apartment'} RWA details modified by Administrator.`,
+        time: 'Just now',
+        icon: 'FileText'
+      },
+      ...prev
+    ]);
 
-  const addRwaCommitteeMember = async (apartmentId, member) => {
-    try {
-      await adminApi.addRwaCommitteeMember(apartmentId, {
-        name: member.name,
-        role: member.role,
-        flat: member.flat || '',
-        phone: member.phone || '',
-        email: member.email || ''
-      });
-      await hydratePropertyDetail(apartmentId);
-      addToast('Committee member added.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to add committee member.', 'error');
-      return false;
-    }
-  };
-
-  const deleteRwaCommitteeMember = async (apartmentId, memberId) => {
-    try {
-      await adminApi.deleteRwaCommitteeMember(apartmentId, memberId);
-      await hydratePropertyDetail(apartmentId);
-      addToast('Committee member removed.', 'info');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to remove committee member.', 'error');
-      return false;
-    }
+    addToast('RWA Association information updated successfully.');
   };
 
   // ==========================================
@@ -1835,192 +1937,274 @@ export function AppProvider({ children }) {
       activeAssignmentsCount: Number(agencyData.activeAssignmentsCount) || 0,
       registrationStatus: agencyData.registrationStatus || 'Submitted',
       submissionDate: agencyData.submissionDate || new Date().toISOString().split('T')[0],
-      termsAccepted: agencyData.termsAccepted !== undefined ? Boolean(agencyData.termsAccepted) : true,
-      declarationAccepted:
-        agencyData.declarationAccepted !== undefined ? Boolean(agencyData.declarationAccepted) : true,
-      company,
-      services,
-      documents
+      termsAccepted: agencyData.termsAccepted !== undefined ? agencyData.termsAccepted : true,
+      declarationAccepted: agencyData.declarationAccepted !== undefined ? agencyData.declarationAccepted : true,
+      agent: agencyData.agent || {},
+      company: agencyData.company || {},
+      contacts: agencyData.contacts || {},
+      services: agencyData.services || [],
+      documents: agencyData.documents || [],
+      personnel: agencyData.personnel || [],
+      assignments: [],
+      propertyAssignments: agencyData.propertyAssignments || [],
+      approvalHistory: agencyData.approvalHistory || [
+        {
+          id: `appr-${Date.now()}`,
+          timestamp: new Date().toLocaleString(),
+          type: 'registration',
+          decision: agencyData.registrationStatus || 'Submitted',
+          reviewer: 'System Gateway',
+          comments: 'Registration submitted for administrative review.',
+          changesRequested: null
+        }
+      ]
     };
+
+    setAgencies((prev) => [newAg, ...prev]);
+
+    setActivities((prev) => [
+      {
+        id: `act-${Date.now()}`,
+        type: 'agency',
+        title: 'New Agency Registration Submitted',
+        description: `"${newAg.name}" submitted onboarding application (${newAg.registrationRefNumber}).`,
+        time: 'Just now',
+        icon: 'Briefcase'
+      },
+      ...prev
+    ]);
+
+    addToast(`Agency "${newAg.name}" onboarding record created.`);
+    return id;
   };
 
-  const addAgency = async (agencyData) => {
-    try {
-      const payload = buildAgencyCommandPayload(agencyData);
-      const created = await adminApi.createAgency(payload);
-      const normalized = normalizeAgency(created);
-      if (normalized) {
-        setAgencies((prev) => [normalized, ...prev]);
-      }
-      addToast(`Agency "${normalized?.name || payload.name}" onboarding record created.`);
-      await refreshDashboardAndActivities();
-      return normalized?.id || null;
-    } catch (err) {
-      addToast(err.message || 'Failed to create agency.', 'error');
-      return null;
-    }
+  // Update existing agency
+  const updateAgency = (agencyId, updatedData) => {
+    setAgencies((prev) =>
+      prev.map((ag) => {
+        if (ag.id !== agencyId) return ag;
+        return {
+          ...ag,
+          ...updatedData
+        };
+      })
+    );
+    addToast('Agency profile updated successfully.');
   };
 
-  const updateAgency = async (agencyId, updatedData) => {
-    const existing = agencies.find((a) => a.id === agencyId) || {};
-    try {
-      const payload = buildAgencyCommandPayload({ ...existing, ...updatedData, id: agencyId });
-      const updated = await adminApi.updateAgency(agencyId, payload);
-      const normalized = normalizeAgency(updated, existing);
-      if (normalized) {
-        setAgencies((prev) =>
-          prev.map((ag) => (ag.id === agencyId ? normalized : ag))
-        );
-      } else {
-        await hydrateAgencyDetail(agencyId);
-      }
-      addToast('Agency profile updated successfully.');
-      await refreshDashboardAndActivities();
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to update agency.', 'error');
-      return false;
-    }
-  };
-
-  const deleteAgency = async (agencyId) => {
+  // Delete agency
+  const deleteAgency = (agencyId) => {
     const ag = agencies.find((a) => a.id === agencyId);
-    try {
-      await adminApi.deleteAgency(agencyId);
-      setAgencies((prev) => prev.filter((a) => a.id !== agencyId));
-      if (agencyDetailModalId === agencyId) {
-        setAgencyDetailModalId(null);
-      }
-      addToast(`Agency "${ag?.name || 'Selected'}" deleted.`);
-      await refreshDashboardAndActivities();
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to delete agency.', 'error');
-      return false;
-    }
+    setAgencies((prev) => prev.filter((a) => a.id !== agencyId));
+    addToast(`Agency "${ag?.name || 'Selected'}" deleted.`);
   };
 
-  const reviewAgencyRegistration = async (
-    agencyId,
-    decision,
-    comments,
-    changesRequested = null
-  ) => {
+  // Review Agency Registration (Admin Stage 1 Approval)
+  const reviewAgencyRegistration = (agencyId, decision, comments, changesRequested = null) => {
+    setAgencies((prev) =>
+      prev.map((ag) => {
+        if (ag.id !== agencyId) return ag;
+
+        const newStatus =
+          decision === 'Approve'
+            ? 'Approved for Property Assignment'
+            : decision === 'Request Changes'
+            ? 'Changes Requested'
+            : decision === 'Reject'
+            ? 'Rejected'
+            : decision;
+
+        const newHistory = {
+          id: `appr-${Date.now()}`,
+          timestamp: new Date().toLocaleString(),
+          type: 'registration',
+          decision: newStatus,
+          reviewer: 'Zivion Admin',
+          comments: comments || 'Reviewed by administrator.',
+          changesRequested
+        };
+
+        return {
+          ...ag,
+          registrationStatus: newStatus,
+          agreementStatus:
+            newStatus === 'Approved for Property Assignment'
+              ? 'Approved (Eligible for Property Assignment)'
+              : `Registration ${newStatus}`,
+          approvalHistory: [newHistory, ...(ag.approvalHistory || [])]
+        };
+      })
+    );
+
     const ag = agencies.find((a) => a.id === agencyId);
-    try {
-      const updated = await adminApi.reviewAgencyRegistration(agencyId, {
-        decision,
-        comments: comments || 'Reviewed by administrator.',
-        changesRequested: changesRequested || null
-      });
-      if (updated) {
-        setAgencies((prev) =>
-          prev.map((a) => (a.id === agencyId ? normalizeAgency(updated, a) : a))
-        );
-      } else {
-        await hydrateAgencyDetail(agencyId);
-      }
-      await refreshDashboardAndActivities();
-      addToast(`Registration decision "${decision}" recorded for ${ag?.name || 'agency'}.`);
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to submit registration review.', 'error');
-      return false;
-    }
+    setActivities((prev) => [
+      {
+        id: `act-${Date.now()}`,
+        type: 'approval',
+        title: `Agency Registration ${decision === 'Approve' ? 'Approved' : decision}`,
+        description: `${ag?.name || 'Agency'} registration updated to "${decision}".`,
+        time: 'Just now',
+        icon: 'CheckCircle2'
+      },
+      ...prev
+    ]);
+
+    addToast(`Registration decision "${decision}" recorded for ${ag?.name || 'agency'}.`);
   };
 
-  // Personnel CRUD
-  const addAgencyPersonnel = async (agencyId, personnelData) => {
-    try {
-      await adminApi.addAgencyPersonnel(agencyId, {
-        name: personnelData.name,
-        role: personnelData.role || 'Field Technician',
-        experience: personnelData.experience || '5 yrs',
-        phone: personnelData.phone || '',
-        email: personnelData.email || '',
-        status: personnelData.status || 'Available',
-        currentShift: personnelData.currentShift || 'Unassigned'
-      });
-      await hydrateAgencyDetail(agencyId);
-      await refreshDashboardAndActivities();
-      addToast(`Personnel "${personnelData.name}" added to roster.`);
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to add personnel.', 'error');
-      return false;
-    }
+  // Add / Update Personnel
+  const addAgencyPersonnel = (agencyId, personnelData) => {
+    const id = `p-${Date.now()}`;
+    const newP = {
+      id,
+      experience: '5 yrs',
+      status: 'Available',
+      currentShift: 'Unassigned',
+      ...personnelData
+    };
+
+    setAgencies((prev) =>
+      prev.map((ag) => {
+        if (ag.id !== agencyId) return ag;
+        const currentPersonnel = ag.personnel || [];
+        const updatedPersonnel = [newP, ...currentPersonnel];
+        const total = updatedPersonnel.length;
+        const allocated = updatedPersonnel.filter((p) => p.status === 'Assigned').length;
+        const onLeave = updatedPersonnel.filter((p) => p.status === 'On Leave').length;
+        const available = Math.max(0, total - allocated - onLeave);
+
+        return {
+          ...ag,
+          totalPersonnel: total,
+          allocatedPersonnel: allocated,
+          availablePersonnel: available,
+          onLeavePersonnel: onLeave,
+          personnel: updatedPersonnel
+        };
+      })
+    );
+
+    addToast(`Personnel "${newP.name}" added to roster.`);
   };
 
-  const updateAgencyPersonnel = async (agencyId, personnelId, personnelData) => {
-    try {
-      await adminApi.updateAgencyPersonnel(agencyId, personnelId, {
-        name: personnelData.name,
-        role: personnelData.role,
-        experience: personnelData.experience,
-        phone: personnelData.phone,
-        email: personnelData.email,
-        status: personnelData.status,
-        currentShift: personnelData.currentShift
-      });
-      await hydrateAgencyDetail(agencyId);
-      await refreshDashboardAndActivities();
-      addToast('Personnel record updated.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to update personnel.', 'error');
-      return false;
-    }
+  const updateAgencyPersonnel = (agencyId, personnelId, personnelData) => {
+    setAgencies((prev) =>
+      prev.map((ag) => {
+        if (ag.id !== agencyId) return ag;
+        const updatedPersonnel = (ag.personnel || []).map((p) => {
+          if (p.id !== personnelId) return p;
+          return { ...p, ...personnelData };
+        });
+
+        const total = updatedPersonnel.length;
+        const allocated = updatedPersonnel.filter((p) => p.status === 'Assigned').length;
+        const onLeave = updatedPersonnel.filter((p) => p.status === 'On Leave').length;
+        const available = Math.max(0, total - allocated - onLeave);
+
+        return {
+          ...ag,
+          totalPersonnel: total,
+          allocatedPersonnel: allocated,
+          availablePersonnel: available,
+          onLeavePersonnel: onLeave,
+          personnel: updatedPersonnel
+        };
+      })
+    );
+    addToast('Personnel record updated.');
   };
 
-  const deleteAgencyPersonnel = async (agencyId, personnelId) => {
-    try {
-      await adminApi.deleteAgencyPersonnel(agencyId, personnelId);
-      await hydrateAgencyDetail(agencyId);
-      await refreshDashboardAndActivities();
-      addToast('Personnel removed from agency.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to remove personnel.', 'error');
-      return false;
-    }
+  const deleteAgencyPersonnel = (agencyId, personnelId) => {
+    setAgencies((prev) =>
+      prev.map((ag) => {
+        if (ag.id !== agencyId) return ag;
+        const updatedPersonnel = (ag.personnel || []).filter((p) => p.id !== personnelId);
+        const total = updatedPersonnel.length;
+        const allocated = updatedPersonnel.filter((p) => p.status === 'Assigned').length;
+        const onLeave = updatedPersonnel.filter((p) => p.status === 'On Leave').length;
+        const available = Math.max(0, total - allocated - onLeave);
+
+        return {
+          ...ag,
+          totalPersonnel: total,
+          allocatedPersonnel: allocated,
+          availablePersonnel: available,
+          onLeavePersonnel: onLeave,
+          personnel: updatedPersonnel
+        };
+      })
+    );
+    addToast('Personnel removed from agency.');
   };
 
-  // Property Assignment (Stage 2) & Approval
-  const requestPropertyAssignment = async (agencyId, assignmentData) => {
-    try {
-      const created = await adminApi.requestPropertyAssignment(agencyId, {
-        propertyId: assignmentData.propertyId,
-        propertyName: assignmentData.propertyName,
-        propertyCode: assignmentData.propertyCode,
-        propertyType: assignmentData.propertyType,
-        propertyAddress: assignmentData.propertyAddress,
-        city: assignmentData.city,
-        state: assignmentData.state,
-        organization: assignmentData.organization || 'Bee Property / Zivion Management',
-        assignmentType: assignmentData.assignmentType || 'Single Property',
-        assignedBlocks: assignmentData.assignedBlocks || [],
-        assignedFloorsZones: assignmentData.assignedFloorsZones || '',
-        assignedFacilitiesAreas: assignmentData.assignedFacilitiesAreas || [],
-        startDate: assignmentData.startDate,
-        endDate: assignmentData.endDate || null,
-        requestedServices: assignmentData.requestedServices || [],
-        propertyContactPerson: assignmentData.propertyContactPerson || '',
-        propertyContactNumber: assignmentData.propertyContactNumber || '',
-        propertyManagerSponsor: assignmentData.propertyManagerSponsor || 'Property Manager',
-        supportingDocs: assignmentData.supportingDocs || [],
-        reason: assignmentData.reason || ''
-      });
-      await hydrateAgencyDetail(agencyId);
-      await refreshDashboardAndActivities();
-      addToast(`Property assignment request submitted for ${assignmentData.propertyName}.`);
-      return created?.id || null;
-    } catch (err) {
-      addToast(err.message || 'Failed to request property assignment.', 'error');
-      return null;
-    }
+  // ==========================================
+  // PROPERTY ASSIGNMENT (STAGE 2) & APPROVAL
+  // ==========================================
+
+  // Request Property Assignment (Stage 2)
+  const requestPropertyAssignment = (agencyId, assignmentData) => {
+    const id = `par-${Date.now()}`;
+    const newAssignment = {
+      id,
+      organization: assignmentData.organization || 'Bee Property / Zivion Management',
+      propertyId: assignmentData.propertyId,
+      propertyName: assignmentData.propertyName,
+      propertyCode: assignmentData.propertyCode,
+      propertyType: assignmentData.propertyType,
+      propertyAddress: assignmentData.propertyAddress,
+      city: assignmentData.city,
+      state: assignmentData.state,
+      assignmentType: assignmentData.assignmentType || 'Single Property',
+      assignedBlocks: assignmentData.assignedBlocks || [],
+      assignedFloorsZones: assignmentData.assignedFloorsZones || '',
+      assignedFacilitiesAreas: assignmentData.assignedFacilitiesAreas || [],
+      startDate: assignmentData.startDate,
+      endDate: assignmentData.endDate || null,
+      requestedServices: assignmentData.requestedServices || [],
+      approvedServices: [],
+      approvedBlocks: [],
+      propertyContactPerson: assignmentData.propertyContactPerson || '',
+      propertyContactNumber: assignmentData.propertyContactNumber || '',
+      propertyManagerSponsor: assignmentData.propertyManagerSponsor || 'Property Manager',
+      supportingDocs: assignmentData.supportingDocs || [],
+      reason: assignmentData.reason || '',
+      status: 'Submitted for Approval',
+      submissionDate: new Date().toISOString().split('T')[0],
+      reviewDate: null,
+      reviewer: null,
+      comments: '',
+      restrictions: ''
+    };
+
+    setAgencies((prev) =>
+      prev.map((ag) => {
+        if (ag.id !== agencyId) return ag;
+        return {
+          ...ag,
+          propertyAssignments: [newAssignment, ...(ag.propertyAssignments || [])]
+        };
+      })
+    );
+
+    const ag = agencies.find((a) => a.id === agencyId);
+    setActivities((prev) => [
+      {
+        id: `act-${Date.now()}`,
+        type: 'assignment_request',
+        title: 'Property Assignment Requested',
+        description: `${ag?.name || 'Agency'} requested assignment to "${newAssignment.propertyName}".`,
+        time: 'Just now',
+        icon: 'Building2'
+      },
+      ...prev
+    ]);
+
+    addToast(`Property assignment request submitted for ${newAssignment.propertyName}.`);
+    return id;
   };
 
-  const reviewPropertyAssignment = async (agencyId, assignmentId, decisionData) => {
+  // Review & Decide on Property Assignment (Admin Stage 2 Approval)
+  const reviewPropertyAssignment = (agencyId, assignmentId, decisionData) => {
     const {
       decision,
       approvedServices = [],
@@ -2033,310 +2217,372 @@ export function AppProvider({ children }) {
       checklist = {}
     } = decisionData;
 
-    try {
-      await adminApi.reviewPropertyAssignment(agencyId, assignmentId, {
-        decision,
-        approvedServices,
-        approvedBlocks,
-        approvedStartDate,
-        approvedEndDate,
-        comments,
-        rejectionReason,
-        restrictions,
-        checklist
-      });
-      await hydrateAgencyDetail(agencyId);
-      await refreshDashboardAndActivities();
-      addToast(`Property assignment ${decision} confirmed.`);
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to review property assignment.', 'error');
-      return false;
-    }
-  };
+    setAgencies((prev) =>
+      prev.map((ag) => {
+        if (ag.id !== agencyId) return ag;
 
-  const revokePropertyAssignment = async (agencyId, assignmentId) => {
-    try {
-      await adminApi.revokePropertyAssignment(agencyId, assignmentId);
-      await hydrateAgencyDetail(agencyId);
-      await refreshDashboardAndActivities();
-      addToast('Property assignment revoked.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to revoke property assignment.', 'error');
-      return false;
-    }
-  };
+        let newStatus = 'Approved';
+        if (decision === 'Approve with Restrictions') {
+          newStatus = 'Approved with Restrictions';
+        } else if (decision === 'Request Changes') {
+          newStatus = 'Changes Requested';
+        } else if (decision === 'Reject') {
+          newStatus = 'Rejected';
+        }
 
-  const addAgencyService = async (agencyId, serviceData) => {
-    try {
-      const created = await adminApi.addAgencyService(agencyId, {
-        category: serviceData.category,
-        specialization: serviceData.specialization,
-        description: serviceData.description || '',
-        coverageArea: serviceData.coverageArea || 'All Residential Zones',
-        yearsOfExperience: Number(serviceData.experienceYears ?? serviceData.yearsOfExperience) || 1,
-        certifications: serviceData.certifications || '',
-        availability: serviceData.availability || 'Standard Working Hours'
-      });
-      await hydrateAgencyDetail(agencyId);
-      addToast('Service capability added.');
-      return created || true;
-    } catch (err) {
-      addToast(err.message || 'Failed to add service.', 'error');
-      return null;
-    }
-  };
+        const updatedAssignments = (ag.propertyAssignments || []).map((as) => {
+          if (as.id !== assignmentId) return as;
 
-  const deleteAgencyService = async (agencyId, serviceId) => {
-    try {
-      await adminApi.deleteAgencyService(agencyId, serviceId);
-      await hydrateAgencyDetail(agencyId);
-      addToast('Service removed.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to remove service.', 'error');
-      return false;
-    }
-  };
+          return {
+            ...as,
+            status: newStatus,
+            reviewDate: new Date().toISOString().split('T')[0],
+            reviewer: 'Zivion Admin',
+            comments: comments || rejectionReason,
+            checklist,
+            approvedServices:
+              decision === 'Approve'
+                ? as.requestedServices
+                : decision === 'Approve with Restrictions'
+                ? approvedServices
+                : [],
+            approvedBlocks:
+              decision === 'Approve'
+                ? as.assignedBlocks
+                : decision === 'Approve with Restrictions'
+                ? approvedBlocks
+                : [],
+            approvedStartDate: approvedStartDate || as.startDate,
+            approvedEndDate: approvedEndDate || as.endDate
+          };
+        });
 
-  const addAgencyDocument = async (agencyId, docData) => {
-    try {
-      const created = await adminApi.addAgencyDocument(agencyId, {
-        documentType: docData.documentType,
-        fileName: docData.fileName,
-        fileUrl: docData.rawFileUrl || docData.fileUrl || '',
-        fileType: docData.fileType || 'application/pdf',
-        fileSizeBytes: Number(docData.fileSizeBytes) || 0,
-        expiryDate: docData.expiryDate || null,
-        remarks: docData.remarks || '',
-        description: docData.description || '',
-        verificationStatus: docData.verificationStatus || 'Submitted'
-      });
-      await hydrateAgencyDetail(agencyId);
-      addToast('Agency document uploaded.');
-      return created || true;
-    } catch (err) {
-      addToast(err.message || 'Failed to upload agency document.', 'error');
-      return null;
-    }
-  };
+        const targetAssignment = (ag.propertyAssignments || []).find((as) => as.id === assignmentId);
 
-  const deleteAgencyDocument = async (agencyId, documentId) => {
-    try {
-      await adminApi.deleteAgencyDocument(agencyId, documentId);
-      await hydrateAgencyDetail(agencyId);
-      addToast('Agency document removed.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to delete agency document.', 'error');
-      return false;
-    }
+        const newHistory = {
+          id: `appr-${Date.now()}`,
+          timestamp: new Date().toLocaleString(),
+          type: 'property_assignment',
+          decision: newStatus,
+          reviewer: 'Zivion Admin',
+          comments: comments || rejectionReason,
+          details: `Property: ${targetAssignment?.propertyName || 'Property'} • Services: ${(decision === 'Approve' ? targetAssignment?.requestedServices : approvedServices)?.join(', ')}`
+        };
+
+        const activeCount = updatedAssignments.filter(
+          (a) => a.status === 'Approved' || a.status === 'Approved with Restrictions'
+        ).length;
+
+        return {
+          ...ag,
+          activeAssignmentsCount: Math.max(ag.activeAssignmentsCount || 0, activeCount),
+          propertyAssignments: updatedAssignments,
+          approvalHistory: [newHistory, ...(ag.approvalHistory || [])]
+        };
+      })
+    );
+
+    const ag = agencies.find((a) => a.id === agencyId);
+    setActivities((prev) => [
+      {
+        id: `act-${Date.now()}`,
+        type: 'assignment_approval',
+        title: `Property Assignment ${decision}`,
+        description: `${ag?.name || 'Agency'} assignment decision: "${decision}".`,
+        time: 'Just now',
+        icon: 'ShieldCheck'
+      },
+      ...prev
+    ]);
+
+    addToast(`Property assignment ${decision} confirmed.`);
   };
 
   // ==========================================
   // MAINTENANCE & SECURITY ALLOCATIONS
   // ==========================================
 
-  const assignAgencyToMaintenance = async (
-    maintenanceId,
-    agencyId,
-    personnelNames,
-    scheduledDate,
-    scheduledTime
-  ) => {
+  // Agency Assignment to Maintenance Ticket
+  const assignAgencyToMaintenance = (maintenanceId, agencyId, personnelNames, scheduledDate, scheduledTime) => {
     const agency = agencies.find((ag) => ag.id === agencyId);
-    try {
-      const updated = await adminApi.allocateMaintenanceTicket(maintenanceId, {
-        agencyId,
-        personnelNames,
-        scheduledDate,
-        scheduledTimeSlot: scheduledTime
-      });
-      if (updated) {
-        setMaintenanceRequests((prev) =>
-          prev.map((req) =>
-            req.id === maintenanceId ? normalizeMaintenance(updated, req) : req
-          )
-        );
-      } else {
-        await hydrateMaintenanceDetail(maintenanceId);
+    if (!agency) return;
+
+    let targetRequest = null;
+
+    setMaintenanceRequests((prev) =>
+      prev.map((req) => {
+        if (req.id !== maintenanceId) return req;
+        targetRequest = {
+          ...req,
+          status: 'Assigned',
+          assignedAgencyId: agencyId,
+          assignedAgencyName: agency.name,
+          assignedPersonnel: personnelNames,
+          scheduledDate,
+          scheduledTime
+        };
+        return targetRequest;
+      })
+    );
+
+    // Update Agency Personnel status and allocated count
+    setAgencies((prev) =>
+      prev.map((ag) => {
+        if (ag.id !== agencyId) return ag;
+
+        const countAssigned = personnelNames.length;
+        const newAllocated = Math.min(ag.totalPersonnel, (ag.allocatedPersonnel || 0) + countAssigned);
+        const newAvailable = Math.max(0, ag.totalPersonnel - newAllocated - (ag.onLeavePersonnel || 0));
+
+        const updatedPersonnel = (ag.personnel || []).map((p) => {
+          if (personnelNames.includes(p.name)) {
+            return {
+              ...p,
+              status: 'Assigned',
+              currentShift: `${scheduledDate} (${scheduledTime})`
+            };
+          }
+          return p;
+        });
+
+        const newAssignment = {
+          id: `as-${Date.now()}`,
+          property: targetRequest ? targetRequest.apartmentName : 'Apartment Community',
+          location: targetRequest
+            ? `${targetRequest.blockName || ''} ${targetRequest.flatNumber ? `Flat ${targetRequest.flatNumber}` : ''}`
+            : 'Service Location',
+          type: targetRequest ? targetRequest.title : 'Maintenance Ticket',
+          personnel: personnelNames,
+          shift: scheduledTime,
+          date: scheduledDate,
+          status: 'Scheduled'
+        };
+
+        return {
+          ...ag,
+          allocatedPersonnel: newAllocated,
+          availablePersonnel: newAvailable,
+          activeAssignmentsCount: (ag.activeAssignmentsCount || 0) + 1,
+          availabilityStatus: newAvailable === 0 ? 'Fully Allocated' : newAvailable < 3 ? 'Partially Available' : 'Available',
+          personnel: updatedPersonnel,
+          assignments: [newAssignment, ...(ag.assignments || [])]
+        };
+      })
+    );
+
+    setActivities((prev) => [
+      {
+        id: `act-${Date.now()}`,
+        type: 'assignment',
+        title: 'Maintenance Agency Allocated',
+        description: `${agency.name} assigned to "${targetRequest ? targetRequest.title : 'Ticket'}" with ${personnelNames.join(', ')}.`,
+        time: 'Just now',
+        icon: 'Wrench'
+      },
+      ...prev
+    ]);
+
+    addToast(`Assigned ${agency.name} to ticket successfully.`);
+  };
+
+  // Update Maintenance Status
+  const updateMaintenanceStatus = (maintenanceId, newStatus) => {
+    let reqTitle = '';
+    setMaintenanceRequests((prev) =>
+      prev.map((req) => {
+        if (req.id !== maintenanceId) return req;
+        reqTitle = req.title;
+        return { ...req, status: newStatus };
+      })
+    );
+
+    if (newStatus === 'Completed') {
+      setActivities((prev) => [
+        {
+          id: `act-${Date.now()}`,
+          type: 'completion',
+          title: 'Maintenance Request Completed',
+          description: `Work order "${reqTitle}" marked as completed.`,
+          time: 'Just now',
+          icon: 'CheckCircle2'
+        },
+        ...prev
+      ]);
+    }
+
+    addToast(`Status updated to "${newStatus}".`);
+  };
+
+  // Add Admin Feedback / Request Action to Maintenance Work Order
+  const addMaintenanceFeedback = (maintenanceId, feedbackData) => {
+    let reqTitle = '';
+    const newFeedback = {
+      id: `fb-${Date.now()}`,
+      message: feedbackData.message,
+      adminName: feedbackData.adminName || currentUser?.name || 'Sarah Jenkins',
+      timestamp: feedbackData.timestamp || new Date().toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true
+      }),
+      status: feedbackData.status || 'Sent'
+    };
+
+    setMaintenanceRequests((prev) =>
+      prev.map((req) => {
+        if (req.id !== maintenanceId) return req;
+        reqTitle = req.title;
+        const currentFeedback = Array.isArray(req.adminFeedback) ? req.adminFeedback : [];
+        return {
+          ...req,
+          adminFeedback: [...currentFeedback, newFeedback]
+        };
+      })
+    );
+
+    setMaintenanceDetailModalRequest((prev) => {
+      if (prev && prev.id === maintenanceId) {
+        const currentFeedback = Array.isArray(prev.adminFeedback) ? prev.adminFeedback : [];
+        return {
+          ...prev,
+          adminFeedback: [...currentFeedback, newFeedback]
+        };
       }
-      await hydrateAgencyDetail(agencyId);
-      await refreshDashboardAndActivities();
-      addToast(`Assigned ${agency?.name || 'agency'} to ticket successfully.`);
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to allocate agency to maintenance ticket.', 'error');
-      return false;
-    }
+      return prev;
+    });
+
+    addToast(`Feedback sent for "${reqTitle || 'Maintenance Request'}".`);
+    return newFeedback;
   };
 
-  const updateMaintenanceStatus = async (maintenanceId, newStatus) => {
-    try {
-      await adminApi.updateMaintenanceStatus(maintenanceId, newStatus);
-      await hydrateMaintenanceDetail(maintenanceId);
-      await refreshDashboardAndActivities();
-      addToast(`Status updated to "${newStatus}".`);
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to update maintenance status.', 'error');
-      return false;
-    }
+  // Create New Maintenance Request
+  const createMaintenanceRequest = (newRequestData) => {
+    const newReq = {
+      id: `maint-${Date.now()}`,
+      reportedDate: new Date().toISOString().split('T')[0],
+      status: 'Reported',
+      assignedAgencyId: null,
+      assignedAgencyName: null,
+      assignedPersonnel: [],
+      scheduledDate: null,
+      scheduledTime: null,
+      ...newRequestData
+    };
+
+    setMaintenanceRequests((prev) => [newReq, ...prev]);
+
+    // Increment activeMaintenance in apartment
+    setApartments((prev) =>
+      prev.map((apt) => {
+        if (apt.id !== newReq.apartmentId) return apt;
+        return {
+          ...apt,
+          activeMaintenance: (apt.activeMaintenance || 0) + 1
+        };
+      })
+    );
+
+    setActivities((prev) => [
+      {
+        id: `act-${Date.now()}`,
+        type: 'maintenance',
+        title: 'New Maintenance Ticket Registered',
+        description: `New issue "${newReq.title}" reported at ${newReq.apartmentName}.`,
+        time: 'Just now',
+        icon: 'AlertTriangle'
+      },
+      ...prev
+    ]);
+
+    addToast('New maintenance ticket reported successfully.');
   };
 
-  const addMaintenanceFeedback = async (maintenanceId, feedbackData) => {
-    try {
-      const created = await adminApi.addMaintenanceFeedback(maintenanceId, {
-        adminName: feedbackData.adminName || currentUser?.name || 'Sarah Jenkins',
-        message: feedbackData.message,
-        status: feedbackData.status || 'Sent'
-      });
-      const detail = await hydrateMaintenanceDetail(maintenanceId);
-      const reqTitle = detail?.title || 'Maintenance Request';
-      addToast(`Feedback sent for "${reqTitle}".`);
-      return created || true;
-    } catch (err) {
-      addToast(err.message || 'Failed to send maintenance feedback.', 'error');
-      return null;
-    }
+  // Allocate Security Forces
+  const allocateSecurity = (deployment) => {
+    const agency = agencies.find((a) => a.id === deployment.agencyId);
+    if (!agency) return;
+
+    const newDep = {
+      id: `sec-${Date.now()}`,
+      apartmentName: apartments.find((a) => a.id === deployment.apartmentId)?.name || 'Community',
+      agencyName: agency.name,
+      status: 'Active',
+      startDate: new Date().toISOString().split('T')[0],
+      ...deployment
+    };
+
+    setSecurityDeployments((prev) => [newDep, ...prev]);
+
+    setAgencies((prev) =>
+      prev.map((ag) => {
+        if (ag.id !== deployment.agencyId) return ag;
+
+        const count = deployment.personnelNames ? deployment.personnelNames.length : deployment.allocatedGuards || 1;
+        const newAllocated = Math.min(ag.totalPersonnel, (ag.allocatedPersonnel || 0) + count);
+        const newAvailable = Math.max(0, ag.totalPersonnel - newAllocated - (ag.onLeavePersonnel || 0));
+
+        const updatedPersonnel = (ag.personnel || []).map((p) => {
+          if (deployment.personnelNames && deployment.personnelNames.some((name) => name.includes(p.name))) {
+            return {
+              ...p,
+              status: 'Assigned',
+              currentShift: deployment.shift
+            };
+          }
+          return p;
+        });
+
+        const newAssignment = {
+          id: `as-${Date.now()}`,
+          property: newDep.apartmentName,
+          location: deployment.blockName || 'Perimeter',
+          type: 'Security Deployment',
+          personnel: deployment.personnelNames || [`${deployment.allocatedGuards} Guards`],
+          shift: deployment.shift,
+          date: newDep.startDate,
+          status: 'Active'
+        };
+
+        return {
+          ...ag,
+          allocatedPersonnel: newAllocated,
+          availablePersonnel: newAvailable,
+          activeAssignmentsCount: (ag.activeAssignmentsCount || 0) + 1,
+          availabilityStatus: newAvailable === 0 ? 'Fully Allocated' : newAvailable < 3 ? 'Partially Available' : 'Available',
+          personnel: updatedPersonnel,
+          assignments: [newAssignment, ...(ag.assignments || [])]
+        };
+      })
+    );
+
+    setActivities((prev) => [
+      {
+        id: `act-${Date.now()}`,
+        type: 'security',
+        title: 'Security Shift Deployed',
+        description: `${agency.name} deployed ${deployment.allocatedGuards} personnel at ${newDep.apartmentName}.`,
+        time: 'Just now',
+        icon: 'ShieldCheck'
+      },
+      ...prev
+    ]);
+
+    addToast(`Security squad deployed for ${newDep.apartmentName}.`);
   };
 
-  const createMaintenanceRequest = async (newRequestData) => {
-    try {
-      const created = await adminApi.createMaintenanceTicket({
-        title: newRequestData.title,
-        description: newRequestData.description || '',
-        category: newRequestData.category,
-        apartmentId: newRequestData.apartmentId,
-        apartmentName: newRequestData.apartmentName || '',
-        blockId: newRequestData.blockId || null,
-        blockName: newRequestData.blockName || null,
-        floorId: newRequestData.floorId || null,
-        flatNumber: newRequestData.flatNumber || null,
-        locationDescription:
-          newRequestData.locationDescription ||
-          [newRequestData.blockName, newRequestData.flatNumber ? `Flat ${newRequestData.flatNumber}` : null]
-            .filter(Boolean)
-            .join(', '),
-        priority: newRequestData.priority || 'Medium'
-      });
-      const normalized = normalizeMaintenance(created, newRequestData);
-      if (normalized) {
-        setMaintenanceRequests((prev) => [normalized, ...prev]);
-      }
-      if (newRequestData.apartmentId) {
-        await hydratePropertyDetail(newRequestData.apartmentId);
-      }
-      await refreshDashboardAndActivities();
-      addToast('New maintenance ticket reported successfully.');
-      return normalized;
-    } catch (err) {
-      addToast(err.message || 'Failed to create maintenance ticket.', 'error');
-      return null;
-    }
-  };
-
-  const updateMaintenanceRequest = async (maintenanceId, updatedData) => {
-    try {
-      const updated = await adminApi.updateMaintenanceTicket(maintenanceId, updatedData);
-      if (updated) {
-        setMaintenanceRequests((prev) =>
-          prev.map((m) => (m.id === maintenanceId ? normalizeMaintenance(updated, m) : m))
-        );
-      }
-      await refreshDashboardAndActivities();
-      addToast('Maintenance ticket updated.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to update maintenance ticket.', 'error');
-      return false;
-    }
-  };
-
-  const deleteMaintenanceRequest = async (maintenanceId) => {
-    try {
-      await adminApi.deleteMaintenanceTicket(maintenanceId);
-      setMaintenanceRequests((prev) => prev.filter((m) => m.id !== maintenanceId));
-      await refreshDashboardAndActivities();
-      addToast('Maintenance ticket deleted.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to delete maintenance ticket.', 'error');
-      return false;
-    }
-  };
-
-  const allocateSecurity = async (deployment) => {
-    try {
-      const created = await adminApi.createSecurityDeployment({
-        apartmentId: deployment.apartmentId,
-        agencyId: deployment.agencyId,
-        blockName: deployment.blockName,
-        shift: deployment.shift,
-        requiredGuards: Number(deployment.requiredGuards) || 1,
-        allocatedGuards: Number(deployment.allocatedGuards) || 1,
-        personnelNames: deployment.personnelNames || [],
-        startDate: deployment.startDate || new Date().toISOString().split('T')[0],
-        endDate: deployment.endDate || null
-      });
-      if (created) {
-        setSecurityDeployments((prev) => [created, ...prev]);
-      }
-      if (deployment.agencyId) {
-        await hydrateAgencyDetail(deployment.agencyId);
-      }
-      await refreshDashboardAndActivities();
-      const aptName =
-        created?.apartmentName ||
-        apartments.find((a) => a.id === deployment.apartmentId)?.name ||
-        'Community';
-      addToast(`Security squad deployed for ${aptName}.`);
-      return created;
-    } catch (err) {
-      addToast(err.message || 'Failed to deploy security squad.', 'error');
-      return null;
-    }
-  };
-
-  const updateSecurityDeploymentStatus = async (deploymentId, status) => {
-    try {
-      await adminApi.updateSecurityDeploymentStatus(deploymentId, status);
-      setSecurityDeployments((prev) =>
-        prev.map((d) => (d.id === deploymentId ? { ...d, status } : d))
-      );
-      addToast(`Security deployment status updated to ${status}.`);
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to update deployment status.', 'error');
-      return false;
-    }
-  };
-
-  const deleteSecurityDeployment = async (deploymentId) => {
-    try {
-      await adminApi.deleteSecurityDeployment(deploymentId);
-      setSecurityDeployments((prev) => prev.filter((d) => d.id !== deploymentId));
-      addToast('Security deployment removed.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to remove security deployment.', 'error');
-      return false;
-    }
-  };
-
-  // Reset backend data to seeded state
-  const resetToDefaultData = async () => {
-    try {
-      await adminApi.resetData();
-      clearPropertySelection('all');
-      await loadInitialData();
-      addToast('All data has been reset to seeded server state.');
-      return true;
-    } catch (err) {
-      addToast(err.message || 'Failed to reset server data.', 'error');
-      return false;
-    }
+  // Reset to default demo data
+  const resetToDefaultData = () => {
+    resetAllStorage();
+    setApartments(INITIAL_APARTMENTS);
+    setAgencies(INITIAL_AGENCIES);
+    setMaintenanceRequests(INITIAL_MAINTENANCE);
+    setActivities(INITIAL_ACTIVITIES);
+    setSecurityDeployments(INITIAL_SECURITY_DEPLOYMENTS);
+    clearPropertySelection('all');
+    addToast('All data has been reset to default demo records.');
   };
 
   // Calculated System Metrics for Dashboard & Headers (merged with live backend metrics)
@@ -2559,6 +2805,11 @@ export function AppProvider({ children }) {
     currentUser,
     login,
     logout,
+
+    // Live Web API Connection Status & Synchronization
+    isApiConnected,
+    isInitialLoading,
+    refreshData,
 
     // Service Categories
     serviceCategories,
