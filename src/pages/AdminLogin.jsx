@@ -12,7 +12,7 @@ export default function AdminLogin() {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
@@ -27,15 +27,11 @@ export default function AdminLogin() {
     }
 
     setIsLoading(true);
-
-    // Simulated network authentication delay for realistic UX and backend integration readiness
-    setTimeout(() => {
-      const result = login(username, password);
-      setIsLoading(false);
-      if (!result.success) {
-        setError(result.error || 'Invalid credentials. Please verify your admin username and password.');
-      }
-    }, 350);
+    const result = await login(username, password);
+    setIsLoading(false);
+    if (!result.success) {
+      setError(result.error || 'Invalid credentials. Please verify your admin username and password.');
+    }
   };
 
   return (
