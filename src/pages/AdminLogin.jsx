@@ -6,8 +6,8 @@ import logoImg from '../assets/logo.jpg';
 export default function AdminLogin() {
   const { login } = useApp();
 
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('admin123');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -27,15 +27,16 @@ export default function AdminLogin() {
     }
 
     setIsLoading(true);
-
-    // Simulated network authentication delay for realistic UX and backend integration readiness
-    setTimeout(() => {
-      const result = login(username, password);
-      setIsLoading(false);
-      if (!result.success) {
-        setError(result.error || 'Invalid credentials. Please verify your admin username and password.');
+    try {
+      const result = await login(username, password);
+      if (!result?.success) {
+        setError(result?.error || 'Invalid credentials. Please verify your admin username and password.');
       }
-    }, 350);
+    } catch (err) {
+      setError(err?.message || 'Unable to sign in right now. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -190,7 +191,7 @@ export default function AdminLogin() {
                   type="text"
                   className="form-input"
                   style={{ paddingLeft: '2.5rem', height: '42px', fontSize: '0.875rem' }}
-                  placeholder="admin or admin@beeproperty.com"
+                  placeholder="Enter admin username"
                   value={username}
                   onChange={(e) => {
                     setUsername(e.target.value);
