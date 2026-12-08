@@ -27,16 +27,15 @@ export default function AdminLogin() {
     }
 
     setIsLoading(true);
-    try {
-      const result = await login(username, password);
-      if (!result?.success) {
-        setError(result?.error || 'Invalid credentials. Please verify your admin username and password.');
-      }
-    } catch (err) {
-      setError(err?.message || 'Unable to sign in right now. Please try again.');
-    } finally {
+
+    // Simulated network authentication delay for realistic UX and backend integration readiness
+    setTimeout(() => {
+      const result = login(username, password);
       setIsLoading(false);
-    }
+      if (!result.success) {
+        setError(result.error || 'Invalid credentials. Please verify your admin username and password.');
+      }
+    }, 350);
   };
 
   return (
