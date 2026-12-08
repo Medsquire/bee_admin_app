@@ -9,6 +9,11 @@ export default function ApartmentCard({ apartment, onSelect }) {
   const occupancyRate = apartment.totalFlats > 0
     ? Math.round((apartment.occupiedFlats / apartment.totalFlats) * 100)
     : 0;
+  const displayLandArea =
+    apartment.landAreaValue && apartment.landAreaUnit
+      ? `${apartment.landAreaValue} ${apartment.landAreaUnit}`
+      : apartment.landArea;
+  const locationText = [apartment.address, apartment.city].filter(Boolean).join(', ');
 
   return (
     <div
@@ -17,15 +22,41 @@ export default function ApartmentCard({ apartment, onSelect }) {
     >
       {/* Apartment Image with subtle gradient badge */}
       <div
-        style={{ position: 'relative', height: '175px', overflow: 'hidden', cursor: 'pointer' }}
+        style={{
+          position: 'relative',
+          height: '175px',
+          overflow: 'hidden',
+          cursor: 'pointer',
+          background: 'linear-gradient(135deg, #0F172A 0%, #1E3A8A 100%)'
+        }}
         onClick={() => onSelect(apartment.id)}
       >
-        <img
-          src={apartment.image}
-          alt={apartment.name}
-          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-          loading="lazy"
-        />
+        {apartment.image ? (
+          <img
+            src={apartment.image}
+            alt={apartment.name || 'Property image'}
+            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+            loading="lazy"
+          />
+        ) : (
+          <div
+            style={{
+              width: '100%',
+              height: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: '#BFDBFE',
+              gap: '0.35rem',
+              fontSize: '0.75rem',
+              fontWeight: 600
+            }}
+          >
+            <Building2 size={30} />
+            <span>No Property Image</span>
+          </div>
+        )}
         <div
           style={{
             position: 'absolute',
@@ -35,7 +66,15 @@ export default function ApartmentCard({ apartment, onSelect }) {
             gap: '0.35rem'
           }}
         >
-          <StatusBadge status={apartment.rwaStatus === 'Active' ? 'Active' : 'Not Registered'} />
+          <StatusBadge
+            status={
+              apartment.status === 'Draft'
+                ? 'Draft'
+                : apartment.rwaStatus === 'Active'
+                ? 'Active'
+                : 'Not Registered'
+            }
+          />
         </div>
         <div
           style={{
@@ -60,7 +99,7 @@ export default function ApartmentCard({ apartment, onSelect }) {
         <div onClick={() => onSelect(apartment.id)} style={{ cursor: 'pointer' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
             <h3 style={{ fontSize: '1.0625rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
-              {apartment.name}
+              {apartment.name || 'Untitled Draft Property'}
             </h3>
             <span
               style={{
@@ -83,7 +122,8 @@ export default function ApartmentCard({ apartment, onSelect }) {
           >
             <MapPin size={13} style={{ flexShrink: 0, color: 'var(--primary-blue)' }} />
             <span style={{ textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-              {apartment.address}, {apartment.city}
+              {locationText || 'Location not specified yet'}
+              {displayLandArea ? ` • ${displayLandArea}` : ''}
             </span>
           </div>
         </div>

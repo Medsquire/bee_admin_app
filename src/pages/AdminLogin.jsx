@@ -1,12 +1,23 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { User, Lock, Eye, EyeOff, ArrowRight, AlertCircle } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, ArrowRight, AlertCircle } from 'lucide-react';
 import logoImg from '../assets/logo.jpg';
+
+function isValidEmailOrMobile(value) {
+  const trimmed = (value || '').trim();
+  if (!trimmed) return false;
+  if (trimmed.includes('@')) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+  }
+  const digits = trimmed.replace(/\D/g, '');
+  const validCharsOnly = /^[+\-\s().\d]+$/.test(trimmed);
+  return validCharsOnly && digits.length >= 10 && digits.length <= 15;
+}
 
 export default function AdminLogin() {
   const { login } = useApp();
 
-  const [username, setUsername] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
@@ -16,8 +27,14 @@ export default function AdminLogin() {
     e.preventDefault();
     setError('');
 
-    if (!username.trim()) {
-      setError('Please enter your admin username or email address.');
+    const trimmedIdentifier = identifier.trim();
+    if (!trimmedIdentifier) {
+      setError('Please enter your email address or mobile number.');
+      return;
+    }
+
+    if (!isValidEmailOrMobile(trimmedIdentifier)) {
+      setError('Please enter a valid email address or mobile number.');
       return;
     }
 
@@ -27,15 +44,16 @@ export default function AdminLogin() {
     }
 
     setIsLoading(true);
-
-    // Simulated network authentication delay for realistic UX and backend integration readiness
-    setTimeout(() => {
-      const result = login(username, password);
-      setIsLoading(false);
-      if (!result.success) {
-        setError(result.error || 'Invalid credentials. Please verify your admin username and password.');
+    try {
+      const result = await login(trimmedIdentifier, password);
+      if (!result?.success) {
+        setError(result?.error || 'Invalid email/mobile number or password.');
       }
-    }, 350);
+    } catch (err) {
+      setError(err?.message || 'Unable to sign in right now. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -86,7 +104,7 @@ export default function AdminLogin() {
           zIndex: 10
         }}
       >
-        {/* Brand Card with HDFC-inspired Glassmorphism */}
+        {/* Brand Card */}
         <div
           style={{
             background: 'rgba(255, 255, 255, 0.92)',
@@ -167,10 +185,10 @@ export default function AdminLogin() {
 
           {/* Login Form */}
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            {/* Username / Email */}
+            {/* Email Address / Mobile Number */}
             <div>
               <label className="form-label" style={{ fontSize: '0.8125rem', fontWeight: 600 }}>
-                Username / Email
+                Email Address / Mobile Number
               </label>
               <div style={{ position: 'relative' }}>
                 <div
@@ -184,16 +202,16 @@ export default function AdminLogin() {
                     alignItems: 'center'
                   }}
                 >
-                  <User size={17} />
+                  <Mail size={17} />
                 </div>
                 <input
                   type="text"
                   className="form-input"
                   style={{ paddingLeft: '2.5rem', height: '42px', fontSize: '0.875rem' }}
-                  placeholder="Enter admin username"
-                  value={username}
+                  placeholder="Enter email or mobile number"
+                  value={identifier}
                   onChange={(e) => {
-                    setUsername(e.target.value);
+                    setIdentifier(e.target.value);
                     if (error) setError('');
                   }}
                   autoFocus
@@ -273,7 +291,7 @@ export default function AdminLogin() {
               }}
             >
               {isLoading ? (
-                <span>Authenticating...</span>
+                <span>Signing in...</span>
               ) : (
                 <>
                   <span>Sign In to Admin Portal</span>

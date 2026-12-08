@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Modal from '../common/Modal';
+import DraftConfirmDialog from '../common/DraftConfirmDialog';
 import { useApp } from '../../context/AppContext';
+import adminApi, { resolveFileUrl, unresolveFileUrl } from '../../services/adminApi';
 import {
   SERVICE_CATEGORIES,
   BUSINESS_TYPES,
@@ -21,12 +23,112 @@ import {
   Upload,
   AlertCircle,
   Key,
-  Lock,
   Eye,
   EyeOff,
-  RefreshCw
+  RefreshCw,
+  Loader2
 } from 'lucide-react';
 import { hashPassword, generateSecurePassword } from '../../utils/crypto';
+
+function createEmptyAgencyForm() {
+  return {
+    agent: {
+      firstName: '',
+      lastName: '',
+      profilePhoto: null,
+      designation: '',
+      phone: '',
+      alternatePhone: '',
+      email: '',
+      preferredLanguage: '',
+      agentType: '',
+      employeeId: '',
+      emergencyContactName: '',
+      emergencyContactNumber: ''
+    },
+    company: {
+      name: '',
+      registeredCompanyName: '',
+      businessType: '',
+      registrationNumber: '',
+      gstin: '',
+      pan: '',
+      website: '',
+      yearOfEstablishment: '',
+      numberOfEmployees: '',
+      companyEmail: '',
+      companyPhone: '',
+      addressLine1: '',
+      addressLine2: '',
+      country: '',
+      state: '',
+      city: '',
+      pinCode: '',
+      description: '',
+      authorizedSignatoryName: '',
+      authorizedSignatoryDesignation: ''
+    },
+    contacts: {
+      primaryContactName: '',
+      primaryContactDesignation: '',
+      primaryContactMobile: '',
+      primaryContactEmail: '',
+      alternateContactPerson: '',
+      alternateContactMobile: '',
+      accountsBillingName: '',
+      accountsBillingEmail: '',
+      accountsBillingPhone: '',
+      preferredContactMethod: '',
+      preferredContactTime: ''
+    },
+    services: [],
+    documents: [],
+    registrationRefNumber: '',
+    submissionDate: '',
+    registrationStatus: '',
+    termsAccepted: false,
+    declarationAccepted: false
+  };
+}
+
+function createEmptyNewService() {
+  return {
+    category: '',
+    specialization: '',
+    description: '',
+    otherServiceName: '',
+    coverageArea: '',
+    experienceYears: '',
+    certifications: '',
+    availability: ''
+  };
+}
+
+function createEmptyNewDoc() {
+  return {
+    documentType: '',
+    fileName: '',
+    expiryDate: '',
+    remarks: ''
+  };
+}
+
+function hasAnyAgencyValues(data, portalUser, portalPass) {
+  const flatStrings = [
+    ...Object.values(data.agent || {}).filter((v) => typeof v === 'string'),
+    ...Object.values(data.company || {}).filter((v) => typeof v === 'string' || typeof v === 'number'),
+    ...Object.values(data.contacts || {}).filter((v) => typeof v === 'string'),
+    data.registrationRefNumber,
+    data.registrationStatus,
+    portalUser,
+    portalPass
+  ];
+  if (flatStrings.some((v) => String(v || '').trim() !== '')) return true;
+  if (data.termsAccepted || data.declarationAccepted) return true;
+  if ((data.services || []).length > 0) return true;
+  if ((data.documents || []).length > 0) return true;
+  return false;
+}
 
 export default function AgencyOnboardingModal() {
   const {
@@ -35,7 +137,6 @@ export default function AgencyOnboardingModal() {
     agencies,
     addAgency,
     updateAgency,
-    addToast,
     allCategoryNames,
     setAddServiceCategoryModal,
     agencyBusinessTypes,
@@ -48,302 +149,186 @@ export default function AgencyOnboardingModal() {
   const availableContactMethods = agencyContactMethods || PREFERRED_CONTACT_METHODS;
 
   const { isOpen, mode, agencyId } = agencyOnboardingModal;
+  const isEditMode = mode === 'edit';
 
   const [activeStep, setActiveStep] = useState(1); // 1: Personal, 2: Company, 3: Contact, 4: Services, 5: Documents, 6: Review
+  const [formError, setFormError] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [isUploadingDocs, setIsUploadingDocs] = useState(false);
+  const [showDraftConfirm, setShowDraftConfirm] = useState(false);
 
   // Portal Account Credentials State
   const [portalUsername, setPortalUsername] = useState('');
   const [portalPassword, setPortalPassword] = useState('');
   const [portalConfirm, setPortalConfirm] = useState('');
   const [showPortalPassword, setShowPortalPassword] = useState(false);
-  const [portalPwdError, setPortalPwdError] = useState('');
 
-  // Form State matching Bee_Zivion_Agent_Onboarding_Fields.docx
-  const [formData, setFormData] = useState({
-    // Section 1: Personal Information
-    agent: {
-      firstName: '',
-      lastName: '',
-      profilePhoto: null,
-      designation: '',
-      phone: '',
-      alternatePhone: '',
-      email: '',
-      preferredLanguage: 'English',
-      agentType: 'Company Owner',
-      employeeId: '',
-      emergencyContactName: '',
-      emergencyContactNumber: ''
-    },
+  const [rawFormData, setRawFormData] = useState(createEmptyAgencyForm);
+  const formData = rawFormData;
 
-    // Section 2: Company Details
-    company: {
-      name: '',
-      registeredCompanyName: '',
-      businessType: 'Private Limited Company',
-      registrationNumber: '',
-      gstin: '',
-      pan: '',
-      website: '',
-      yearOfEstablishment: 2020,
-      numberOfEmployees: 25,
-      companyEmail: '',
-      companyPhone: '',
-      addressLine1: '',
-      addressLine2: '',
-      country: 'India',
-      state: 'Telangana',
-      city: 'Hyderabad',
-      pinCode: '500081',
-      description: '',
-      authorizedSignatoryName: '',
-      authorizedSignatoryDesignation: ''
-    },
+  const initialSnapshotRef = useRef('');
+  const hasUserEditedRef = useRef(false);
+  const hydratedKeyRef = useRef('');
 
-    // Section 3: Contact Details
-    contacts: {
-      primaryContactName: '',
-      primaryContactDesignation: '',
-      primaryContactMobile: '',
-      primaryContactEmail: '',
-      alternateContactPerson: '',
-      alternateContactMobile: '',
-      accountsBillingName: '',
-      accountsBillingEmail: '',
-      accountsBillingPhone: '',
-      preferredContactMethod: 'Bee App Notification',
-      preferredContactTime: '09:00 AM - 06:00 PM'
-    },
-
-    // Section 4: Services Offered (Repeatable List)
-    services: [],
-
-    // Section 5: Document Uploads
-    documents: [],
-
-    // Section 6: Submission & Review
-    registrationRefNumber: '',
-    submissionDate: '',
-    registrationStatus: 'Submitted',
-    termsAccepted: false,
-    declarationAccepted: false
-  });
+  const setFormData = (updater) => {
+    hasUserEditedRef.current = true;
+    setFormError('');
+    setRawFormData(updater);
+  };
 
   // State for Service builder
-  const [newService, setNewService] = useState({
-    category: 'Facility Management',
-    specialization: '',
-    description: '',
-    otherServiceName: '',
-    coverageArea: 'All Residential Zones',
-    experienceYears: 5,
-    certifications: 'Certified Contractor',
-    availability: '24/7 On-Call'
-  });
+  const [newService, setNewService] = useState(createEmptyNewService);
 
   // State for Document builder
-  const [newDoc, setNewDoc] = useState({
-    documentType: 'Company Registration Certificate',
-    fileName: '',
-    expiryDate: '2028-12-31',
-    remarks: ''
-  });
+  const [newDoc, setNewDoc] = useState(createEmptyNewDoc);
 
   useEffect(() => {
-    if (isOpen) {
-      if (mode === 'edit' && agencyId) {
-        const ag = agencies.find((a) => a.id === agencyId);
-        if (ag) {
-          setFormData({
-            agent: ag.agent ? { ...ag.agent } : {
-              firstName: ag.contactPerson?.split(' ')[0] || '',
-              lastName: ag.contactPerson?.split(' ').slice(1).join(' ') || '',
-              designation: 'Operations Lead',
-              phone: ag.phone || '',
-              alternatePhone: '',
-              email: ag.email || '',
-              preferredLanguage: 'English',
-              agentType: 'Authorized Representative',
-              employeeId: `EMP-${ag.logoText || '01'}`,
-              emergencyContactName: '',
-              emergencyContactNumber: ''
-            },
-            company: ag.company ? { ...ag.company } : {
-              name: ag.name || '',
-              registeredCompanyName: ag.name || '',
-              businessType: 'Private Limited Company',
-              registrationNumber: `REG-${ag.logoText || '01'}`,
-              gstin: '',
-              pan: '',
-              website: '',
-              yearOfEstablishment: 2020,
-              numberOfEmployees: ag.totalPersonnel || 10,
-              companyEmail: ag.email || '',
-              companyPhone: ag.phone || '',
-              addressLine1: 'Plot 42, Cyber Gateway Sector, HITEC City',
-              addressLine2: '',
-              country: 'India',
-              state: 'Telangana',
-              city: 'Hyderabad',
-              pinCode: '500081',
-              description: '',
-              authorizedSignatoryName: ag.contactPerson || '',
-              authorizedSignatoryDesignation: 'Director'
-            },
-            contacts: ag.contacts ? { ...ag.contacts } : {
-              primaryContactName: ag.contactPerson || '',
-              primaryContactDesignation: 'Primary Liaison',
-              primaryContactMobile: ag.phone || '',
-              primaryContactEmail: ag.email || '',
-              alternateContactPerson: '',
-              alternateContactMobile: '',
-              accountsBillingName: '',
-              accountsBillingEmail: '',
-              accountsBillingPhone: '',
-              preferredContactMethod: 'Bee App Notification',
-              preferredContactTime: '09:00 AM - 06:00 PM'
-            },
-            services: ag.services ? [...ag.services] : (ag.categories || []).map((cat, idx) => ({
-              id: `srv-${idx + 1}`,
-              category: cat,
-              specialization: `${cat} Specialist`,
-              description: `Standard service coverage for ${cat}.`,
-              otherServiceName: '',
-              coverageArea: 'All Zones',
-              experienceYears: 6,
-              certifications: 'ISO 9001',
-              availability: 'Standard Working Hours'
-            })),
-            documents: ag.documents ? [...ag.documents] : [],
-            registrationRefNumber: ag.registrationRefNumber || `REG-${Date.now().toString().slice(-6)}`,
-            submissionDate: ag.submissionDate || new Date().toISOString().split('T')[0],
-            registrationStatus: ag.registrationStatus || 'Approved for Property Assignment',
-            termsAccepted: true,
-            declarationAccepted: true
-          });
-          setPortalUsername(ag.credentials?.username || `partner_${(ag.code || ag.name).toLowerCase().replace(/[^a-z0-9]/g, '')}`);
+    if (!isOpen) {
+      hydratedKeyRef.current = '';
+      hasUserEditedRef.current = false;
+      setShowDraftConfirm(false);
+      setFormError('');
+      return;
+    }
+
+    if (isEditMode && agencyId) {
+      const ag = agencies.find((a) => a.id === agencyId);
+      if (ag) {
+        const key = `${ag.id}|${ag.name || ''}|${ag.services?.length || 0}|${ag.documents?.length || 0}|${ag.company?.name || ''}|${ag.agent?.firstName || ''}`;
+        if (!hasUserEditedRef.current && hydratedKeyRef.current !== key) {
+          const isDraftRecord = ag.registrationStatus === 'Draft';
+          const hydrated = {
+            agent: ag.agent
+              ? {
+                  ...createEmptyAgencyForm().agent,
+                  ...ag.agent
+                }
+              : {
+                  ...createEmptyAgencyForm().agent,
+                  firstName: ag.contactPerson?.split(' ')[0] || '',
+                  lastName: ag.contactPerson?.split(' ').slice(1).join(' ') || '',
+                  phone: ag.phone || '',
+                  email: ag.email || ''
+                },
+            company: ag.company
+              ? {
+                  ...createEmptyAgencyForm().company,
+                  ...ag.company,
+                  yearOfEstablishment: ag.company.yearOfEstablishment
+                    ? String(ag.company.yearOfEstablishment)
+                    : '',
+                  numberOfEmployees: ag.company.numberOfEmployees
+                    ? String(ag.company.numberOfEmployees)
+                    : ''
+                }
+              : {
+                  ...createEmptyAgencyForm().company,
+                  name: ag.name || '',
+                  registeredCompanyName: ag.name || '',
+                  numberOfEmployees: ag.totalPersonnel ? String(ag.totalPersonnel) : '',
+                  companyEmail: ag.email || '',
+                  companyPhone: ag.phone || '',
+                  authorizedSignatoryName: ag.contactPerson || ''
+                },
+            contacts: ag.contacts
+              ? {
+                  ...createEmptyAgencyForm().contacts,
+                  ...ag.contacts
+                }
+              : {
+                  ...createEmptyAgencyForm().contacts,
+                  primaryContactName: ag.contactPerson || '',
+                  primaryContactMobile: ag.phone || '',
+                  primaryContactEmail: ag.email || ''
+                },
+            services: Array.isArray(ag.services) ? [...ag.services] : [],
+            documents: Array.isArray(ag.documents)
+              ? ag.documents.map((d) => ({
+                  ...d,
+                  rawFileUrl: unresolveFileUrl(d.rawFileUrl || d.fileUrl || ''),
+                  fileUrl: resolveFileUrl(d.rawFileUrl || d.fileUrl || '')
+                }))
+              : [],
+            registrationRefNumber: ag.registrationRefNumber || '',
+            submissionDate: ag.submissionDate || '',
+            registrationStatus: isDraftRecord ? '' : ag.registrationStatus || '',
+            termsAccepted: Boolean(ag.termsAccepted),
+            declarationAccepted: Boolean(ag.declarationAccepted)
+          };
+          const pUser = ag.credentials?.username || '';
+          setRawFormData(hydrated);
+          setPortalUsername(pUser);
           setPortalPassword('');
           setPortalConfirm('');
+          initialSnapshotRef.current = JSON.stringify({ hydrated, pUser, pPass: '' });
+          hydratedKeyRef.current = key;
+          setActiveStep(1);
         }
-      } else {
-        // Create mode fresh state
-        const refNo = `REG-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-        setFormData({
-          agent: {
-            firstName: '',
-            lastName: '',
-            profilePhoto: null,
-            designation: 'Managing Director / Owner',
-            phone: '',
-            alternatePhone: '',
-            email: '',
-            preferredLanguage: 'English',
-            agentType: 'Company Owner',
-            employeeId: `AGT-${Math.floor(100 + Math.random() * 900)}`,
-            emergencyContactName: '',
-            emergencyContactNumber: ''
-          },
-          company: {
-            name: '',
-            registeredCompanyName: '',
-            businessType: 'Private Limited Company',
-            registrationNumber: `CORP-${Math.floor(10000 + Math.random() * 90000)}`,
-            gstin: '27AABCU9603R1Z5',
-            pan: 'AABCU9603R',
-            website: '',
-            yearOfEstablishment: 2021,
-            numberOfEmployees: 20,
-            companyEmail: '',
-            companyPhone: '',
-            addressLine1: '',
-            addressLine2: '',
-            country: 'India',
-            state: 'Telangana',
-            city: 'Hyderabad',
-            pinCode: '500081',
-            description: '',
-            authorizedSignatoryName: '',
-            authorizedSignatoryDesignation: 'Managing Director'
-          },
-          contacts: {
-            primaryContactName: '',
-            primaryContactDesignation: 'Primary Operations Liaison',
-            primaryContactMobile: '',
-            primaryContactEmail: '',
-            alternateContactPerson: '',
-            alternateContactMobile: '',
-            accountsBillingName: '',
-            accountsBillingEmail: '',
-            accountsBillingPhone: '',
-            preferredContactMethod: 'Bee App Notification',
-            preferredContactTime: '09:00 AM - 06:00 PM'
-          },
-          services: [
-            {
-              id: `srv-${Date.now()}-1`,
-              category: 'Facility Management',
-              specialization: 'Comprehensive Residential Facility Operations',
-              description: 'Routine upkeep, technical MEP audits, and emergency repairs.',
-              otherServiceName: '',
-              coverageArea: 'All Residential Zones',
-              experienceYears: 6,
-              certifications: 'ISO 9001 Certified',
-              availability: '24/7 On-Call & Scheduled Shifts'
-            }
-          ],
-          documents: [
-            {
-              id: `doc-${Date.now()}-1`,
-              documentType: 'Company Registration Certificate',
-              fileName: 'company_incorporation_cert.pdf',
-              uploadDate: new Date().toISOString().split('T')[0],
-              expiryDate: '2029-12-31',
-              verificationStatus: 'Submitted',
-              remarks: 'Corporate legal certificate.'
-            },
-            {
-              id: `doc-${Date.now()}-2`,
-              documentType: 'Insurance Certificate',
-              fileName: 'workforce_liability_insurance.pdf',
-              uploadDate: new Date().toISOString().split('T')[0],
-              expiryDate: '2027-12-31',
-              verificationStatus: 'Submitted',
-              remarks: 'General liability insurance policy.'
-            }
-          ],
-          registrationRefNumber: refNo,
-          submissionDate: new Date().toISOString().split('T')[0],
-          registrationStatus: 'Submitted',
-          termsAccepted: true,
-          declarationAccepted: true
-        });
-        const randomNum = Math.floor(100 + Math.random() * 900);
-        setPortalUsername(`partner_${randomNum}`);
-        const initialPwd = generateSecurePassword();
-        setPortalPassword(initialPwd);
-        setPortalConfirm(initialPwd);
       }
+    } else if (hydratedKeyRef.current !== 'create-init') {
+      const empty = createEmptyAgencyForm();
+      setRawFormData(empty);
+      setNewService(createEmptyNewService());
+      setNewDoc(createEmptyNewDoc());
+      setPortalUsername('');
+      setPortalPassword('');
+      setPortalConfirm('');
+      initialSnapshotRef.current = JSON.stringify({ hydrated: empty, pUser: '', pPass: '' });
+      hydratedKeyRef.current = 'create-init';
+      hasUserEditedRef.current = false;
       setActiveStep(1);
     }
-  }, [isOpen, mode, agencyId, agencies]);
+  }, [isOpen, isEditMode, agencyId, agencies]);
 
   if (!isOpen) return null;
+
+  const closeImmediately = () => {
+    setShowDraftConfirm(false);
+    setFormError('');
+    setAgencyOnboardingModal({ isOpen: false, mode: 'create', agencyId: null });
+  };
+
+  const handleRequestClose = () => {
+    if (isSaving || showDraftConfirm) return;
+    if (isEditMode) {
+      const currentSnap = JSON.stringify({
+        hydrated: formData,
+        pUser: portalUsername,
+        pPass: portalPassword
+      });
+      if (currentSnap === initialSnapshotRef.current) {
+        closeImmediately();
+        return;
+      }
+      setShowDraftConfirm(true);
+      return;
+    }
+
+    if (!hasAnyAgencyValues(formData, portalUsername, portalPassword)) {
+      closeImmediately();
+    } else {
+      setShowDraftConfirm(true);
+    }
+  };
 
   // Add Service to repeatable list
   const handleAddService = (e) => {
     e.preventDefault();
-    if (!newService.category) return;
+    if (!newService.category) {
+      setFormError('Please select a Service Category before adding.');
+      return;
+    }
 
     const srv = {
       id: `srv-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       category: newService.category,
-      specialization: newService.specialization || `${newService.category} Operations`,
-      description: newService.description || `Specialized service delivery for ${newService.category}.`,
-      otherServiceName: newService.category === 'Other' ? newService.otherServiceName : '',
-      coverageArea: newService.coverageArea || 'All Residential Zones',
-      experienceYears: Number(newService.experienceYears) || 3,
-      certifications: newService.certifications || 'Certified Professional Provider',
-      availability: newService.availability || 'Standard Working Hours'
+      specialization: newService.specialization.trim() || `${newService.category} Operations`,
+      description: newService.description.trim(),
+      otherServiceName: newService.category === 'Other' ? newService.otherServiceName.trim() : '',
+      coverageArea: newService.coverageArea.trim() || 'All Residential Zones',
+      experienceYears: Number(newService.experienceYears) || 0,
+      certifications: newService.certifications.trim(),
+      availability: newService.availability.trim()
     };
 
     setFormData({
@@ -351,16 +336,7 @@ export default function AgencyOnboardingModal() {
       services: [...formData.services, srv]
     });
 
-    setNewService({
-      category: 'Electrical Maintenance',
-      specialization: '',
-      description: '',
-      otherServiceName: '',
-      coverageArea: 'All Residential Zones',
-      experienceYears: 5,
-      certifications: 'Certified Contractor',
-      availability: '24/7 On-Call'
-    });
+    setNewService(createEmptyNewService());
   };
 
   const handleRemoveService = (serviceId) => {
@@ -370,17 +346,67 @@ export default function AgencyOnboardingModal() {
     });
   };
 
-  // Add Document to uploads list
+  // Multi-file real upload via /api/Upload
+  const handleUploadAgencyFiles = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    setIsUploadingDocs(true);
+    setFormError('');
+    try {
+      const uploaded = [];
+      for (const file of files) {
+        const res = await adminApi.uploadFile(file);
+        if (res?.url) {
+          const rawUrl = unresolveFileUrl(res.url);
+          uploaded.push({
+            id: `doc-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+            documentType: newDoc.documentType || AGENCY_DOCUMENT_TYPES[0] || 'Other Certificate',
+            fileName: res.fileName || file.name,
+            rawFileUrl: rawUrl,
+            fileUrl: resolveFileUrl(rawUrl),
+            fileType: res.fileType || file.type || 'Document',
+            fileSizeBytes: res.fileSizeBytes || file.size || 0,
+            uploadDate: new Date().toISOString().split('T')[0],
+            expiryDate: newDoc.expiryDate || '',
+            verificationStatus: 'Submitted',
+            remarks: newDoc.remarks.trim()
+          });
+        }
+      }
+      if (uploaded.length > 0) {
+        setFormData({
+          ...formData,
+          documents: [...formData.documents, ...uploaded]
+        });
+      }
+    } catch (err) {
+      setFormError(err.message || 'Document upload failed.');
+    } finally {
+      setIsUploadingDocs(false);
+    }
+  };
+
+  // Add manual Document reference to uploads list
   const handleAddDocument = (e) => {
     e.preventDefault();
+    if (!newDoc.documentType) {
+      setFormError('Please select a Document Type.');
+      return;
+    }
     const doc = {
       id: `doc-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       documentType: newDoc.documentType,
-      fileName: newDoc.fileName || `${newDoc.documentType.toLowerCase().replace(/[^a-z0-9]/g, '_')}.pdf`,
+      fileName:
+        newDoc.fileName.trim() ||
+        `${newDoc.documentType.toLowerCase().replace(/[^a-z0-9]/g, '_')}.pdf`,
+      rawFileUrl: '',
+      fileUrl: '',
       uploadDate: new Date().toISOString().split('T')[0],
-      expiryDate: newDoc.expiryDate || '2028-12-31',
+      expiryDate: newDoc.expiryDate || '',
       verificationStatus: 'Submitted',
-      remarks: newDoc.remarks || 'Document uploaded during onboarding registration.'
+      remarks: newDoc.remarks.trim()
     };
 
     setFormData({
@@ -388,12 +414,7 @@ export default function AgencyOnboardingModal() {
       documents: [...formData.documents, doc]
     });
 
-    setNewDoc({
-      documentType: 'GST Registration Certificate',
-      fileName: '',
-      expiryDate: '2028-12-31',
-      remarks: ''
-    });
+    setNewDoc(createEmptyNewDoc());
   };
 
   const handleRemoveDocument = (docId) => {
@@ -403,64 +424,160 @@ export default function AgencyOnboardingModal() {
     });
   };
 
-  const handleSubmit = async (statusToSet = null) => {
-    const finalStatus = statusToSet || formData.registrationStatus;
+  const buildSubmissionPayload = async (finalStatus) => {
+    let creds = formData.credentials || {};
+    if (portalPassword) {
+      const hash = await hashPassword(portalPassword);
+      creds = {
+        username:
+          portalUsername.trim() ||
+          `partner_${(formData.company.name || 'agent').toLowerCase().replace(/[^a-z0-9]/g, '')}`,
+        passwordHash: hash,
+        lastUpdated: new Date().toISOString().split('T')[0],
+        authStatus: finalStatus === 'Draft' ? 'Draft' : 'Active'
+      };
+    } else if (portalUsername.trim()) {
+      creds = {
+        ...creds,
+        username: portalUsername.trim()
+      };
+    }
 
-    if (!formData.company.name.trim()) {
-      setActiveStep(2);
+    return {
+      name: (formData.company.name || '').trim(),
+      category: formData.services[0]?.category || '',
+      categories: Array.from(new Set(formData.services.map((s) => s.category).filter(Boolean))),
+      totalPersonnel: Number(formData.company.numberOfEmployees) || 0,
+      ...formData,
+      registrationRefNumber:
+        formData.registrationRefNumber ||
+        `REG-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+      submissionDate: formData.submissionDate || new Date().toISOString().split('T')[0],
+      credentials: creds,
+      registrationStatus: finalStatus,
+      agreementStatus:
+        finalStatus === 'Draft'
+          ? 'Draft'
+          : finalStatus === 'Approved for Property Assignment'
+          ? 'Approved (Eligible for Property Assignment)'
+          : `Registration ${finalStatus}`
+    };
+  };
+
+  const handleSaveDraft = async () => {
+    setIsSaving(true);
+    setFormError('');
+    try {
+      const payload = await buildSubmissionPayload('Draft');
+      let ok = false;
+      if (isEditMode && agencyId) {
+        ok = await updateAgency(agencyId, payload);
+      } else {
+        const createdId = await addAgency(payload);
+        ok = Boolean(createdId);
+      }
+      if (ok) {
+        closeImmediately();
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSubmit = async (statusToSet = null) => {
+    const finalStatus =
+      statusToSet === 'Draft'
+        ? 'Draft'
+        : formData.registrationStatus && formData.registrationStatus !== 'Draft'
+        ? formData.registrationStatus
+        : statusToSet || '';
+
+    if (finalStatus === 'Draft') {
+      await handleSaveDraft();
       return;
     }
 
-    if (!formData.agent.firstName.trim() || !formData.agent.phone.trim()) {
+    if (
+      !formData.agent.firstName.trim() ||
+      !formData.agent.lastName.trim() ||
+      !formData.agent.designation.trim() ||
+      !formData.agent.phone.trim() ||
+      !formData.agent.email.trim() ||
+      !formData.agent.agentType
+    ) {
       setActiveStep(1);
+      setFormError('Please complete all required Personal Information fields including Agent Type.');
+      return;
+    }
+
+    if (portalPassword && portalPassword !== portalConfirm) {
+      setActiveStep(1);
+      setFormError('Portal password and confirm password do not match.');
+      return;
+    }
+
+    if (
+      !formData.company.name.trim() ||
+      !formData.company.businessType ||
+      !formData.company.companyEmail.trim() ||
+      !formData.company.companyPhone.trim() ||
+      !formData.company.addressLine1.trim() ||
+      !formData.company.city.trim() ||
+      !formData.company.state.trim() ||
+      !formData.company.pinCode.trim() ||
+      !formData.company.country.trim()
+    ) {
+      setActiveStep(2);
+      setFormError('Please complete all required Company Details including Business Type and location.');
+      return;
+    }
+
+    if (
+      !formData.contacts.primaryContactName.trim() ||
+      !formData.contacts.primaryContactDesignation.trim() ||
+      !formData.contacts.primaryContactMobile.trim() ||
+      !formData.contacts.primaryContactEmail.trim()
+    ) {
+      setActiveStep(3);
+      setFormError('Please complete all required Primary Contact Details.');
       return;
     }
 
     if (formData.services.length === 0) {
       setActiveStep(4);
+      setFormError('Please add at least one Service Category in Section 4.');
       return;
     }
 
-    // Process Portal Credentials securely
-    let creds = formData.credentials || {};
-    if (portalPassword) {
-      const hash = await hashPassword(portalPassword);
-      creds = {
-        username: portalUsername.trim() || `partner_${(formData.company.name || 'agent').toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-        passwordHash: hash,
-        lastUpdated: new Date().toISOString().split('T')[0],
-        authStatus: 'Active'
-      };
-    } else if (!creds.username) {
-      creds = {
-        username: portalUsername.trim() || `partner_${(formData.company.name || 'agent').toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-        passwordHash: '$sha256$partnerDefault$8f49e49c71a39f67a21398bb9d682054a88746c0a0c4',
-        lastUpdated: new Date().toISOString().split('T')[0],
-        authStatus: 'Active'
-      };
+    if (!finalStatus) {
+      setActiveStep(6);
+      setFormError('Please select a Registration Status before submitting.');
+      return;
     }
 
-    const payload = {
-      name: formData.company.name,
-      category: formData.services[0]?.category || 'Facility Management',
-      categories: Array.from(new Set(formData.services.map((s) => s.category))),
-      totalPersonnel: Number(formData.company.numberOfEmployees) || 15,
-      ...formData,
-      credentials: creds,
-      registrationStatus: finalStatus,
-      agreementStatus:
-        finalStatus === 'Approved for Property Assignment'
-          ? 'Approved (Eligible for Property Assignment)'
-          : `Registration ${finalStatus}`
-    };
-
-    if (mode === 'edit' && agencyId) {
-      updateAgency(agencyId, payload);
-    } else {
-      addAgency(payload);
+    if (!formData.termsAccepted || !formData.declarationAccepted) {
+      setActiveStep(6);
+      setFormError('Please accept both declarations before submitting.');
+      return;
     }
 
-    setAgencyOnboardingModal({ isOpen: false, mode: 'create', agencyId: null });
+    setIsSaving(true);
+    setFormError('');
+    try {
+      const payload = await buildSubmissionPayload(finalStatus);
+      let ok = false;
+      if (isEditMode && agencyId) {
+        ok = await updateAgency(agencyId, payload);
+      } else {
+        const createdId = await addAgency(payload);
+        ok = Boolean(createdId);
+      }
+      if (ok) {
+        closeImmediately();
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const steps = [
@@ -473,10 +590,11 @@ export default function AgencyOnboardingModal() {
   ];
 
   return (
+    <>
     <Modal
       isOpen={isOpen}
-      onClose={() => setAgencyOnboardingModal({ isOpen: false, mode: 'create', agencyId: null })}
-      title={mode === 'edit' ? `Edit Agency Onboarding — ${formData.company.name}` : 'Agent & Service Partner Onboarding'}
+      onClose={handleRequestClose}
+      title={isEditMode ? `Edit Agency — ${formData.company.name || 'Draft'}` : 'Agent & Service Partner Onboarding'}
       size="xl"
     >
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
@@ -519,6 +637,27 @@ export default function AgencyOnboardingModal() {
 
         {/* Modal Scrollable Body */}
         <div className="modal-body" style={{ flex: 1, overflowY: 'auto', padding: '1.5rem 1.5rem 2.5rem 1.5rem' }}>
+          {formError && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.6rem',
+                padding: '0.75rem 1rem',
+                marginBottom: '1rem',
+                borderRadius: 'var(--radius-md)',
+                backgroundColor: 'var(--error-bg)',
+                border: '1px solid var(--error-border)',
+                color: 'var(--error)',
+                fontSize: '0.8125rem',
+                fontWeight: 600
+              }}
+            >
+              <AlertCircle size={16} style={{ flexShrink: 0 }} />
+              <span>{formError}</span>
+            </div>
+          )}
+
           {/* STEP 1: PERSONAL INFORMATION */}
           {activeStep === 1 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
@@ -534,7 +673,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. Raghavan"
+                    placeholder="Enter first name"
                     value={formData.agent.firstName}
                     onChange={(e) =>
                       setFormData({
@@ -551,7 +690,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. Menon"
+                    placeholder="Enter last name"
                     value={formData.agent.lastName}
                     onChange={(e) =>
                       setFormData({
@@ -568,7 +707,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. Managing Partner / Director"
+                    placeholder="Enter designation"
                     value={formData.agent.designation}
                     onChange={(e) =>
                       setFormData({
@@ -581,11 +720,11 @@ export default function AgencyOnboardingModal() {
                 </div>
 
                 <div>
-                  <label className="form-label">Mobile Number with Country Code <span style={{ color: 'var(--error)' }}>*</span></label>
+                  <label className="form-label">Mobile Number <span style={{ color: 'var(--error)' }}>*</span></label>
                   <input
                     type="tel"
                     className="form-input"
-                    placeholder="+91 9888392041"
+                    placeholder="Enter mobile number"
                     value={formData.agent.phone}
                     onChange={(e) =>
                       setFormData({
@@ -602,7 +741,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="tel"
                     className="form-input"
-                    placeholder="+91 9888399900"
+                    placeholder="Enter alternate mobile number"
                     value={formData.agent.alternatePhone}
                     onChange={(e) =>
                       setFormData({
@@ -618,7 +757,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="email"
                     className="form-input"
-                    placeholder="contact@agency.com"
+                    placeholder="Enter email address"
                     value={formData.agent.email}
                     onChange={(e) =>
                       setFormData({
@@ -642,6 +781,7 @@ export default function AgencyOnboardingModal() {
                       })
                     }
                   >
+                    <option value="">Select Agent Type</option>
                     {availableAgentTypes.map((t) => (
                       <option key={t} value={t}>{t}</option>
                     ))}
@@ -653,6 +793,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
+                    placeholder="Enter employee or agent ID"
                     value={formData.agent.employeeId}
                     onChange={(e) =>
                       setFormData({
@@ -668,6 +809,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
+                    placeholder="Enter preferred language"
                     value={formData.agent.preferredLanguage}
                     onChange={(e) =>
                       setFormData({
@@ -683,7 +825,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="Contact name"
+                    placeholder="Enter emergency contact name"
                     value={formData.agent.emergencyContactName}
                     onChange={(e) =>
                       setFormData({
@@ -699,7 +841,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="tel"
                     className="form-input"
-                    placeholder="+91 9876543210"
+                    placeholder="Enter emergency mobile number"
                     value={formData.agent.emergencyContactNumber}
                     onChange={(e) =>
                       setFormData({
@@ -765,31 +907,35 @@ export default function AgencyOnboardingModal() {
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.875rem' }}>
                     <div>
                       <label className="form-label">
-                        Assigned Portal Username <span style={{ color: 'var(--error)' }}>*</span>
+                        Assigned Portal Username
                       </label>
                       <input
                         type="text"
                         className="form-input"
-                        placeholder="e.g. partner_apex"
+                        placeholder="Enter portal username"
                         value={portalUsername}
-                        onChange={(e) => setPortalUsername(e.target.value)}
-                        required
+                        onChange={(e) => {
+                          hasUserEditedRef.current = true;
+                          setPortalUsername(e.target.value);
+                        }}
                       />
                     </div>
 
                     <div>
                       <label className="form-label">
-                        Initial Account Password <span style={{ color: 'var(--error)' }}>*</span>
+                        Initial Account Password
                       </label>
                       <div style={{ position: 'relative' }}>
                         <input
                           type={showPortalPassword ? 'text' : 'password'}
                           className="form-input"
-                          placeholder="Min 8 chars, letters & numbers"
+                          placeholder="Enter account password"
                           value={portalPassword}
-                          onChange={(e) => setPortalPassword(e.target.value)}
+                          onChange={(e) => {
+                            hasUserEditedRef.current = true;
+                            setPortalPassword(e.target.value);
+                          }}
                           style={{ paddingRight: '2.5rem' }}
-                          required
                         />
                         <button
                           type="button"
@@ -812,15 +958,17 @@ export default function AgencyOnboardingModal() {
 
                     <div>
                       <label className="form-label">
-                        Confirm Password <span style={{ color: 'var(--error)' }}>*</span>
+                        Confirm Password
                       </label>
                       <input
                         type={showPortalPassword ? 'text' : 'password'}
                         className="form-input"
-                        placeholder="Re-type password"
+                        placeholder="Re-enter password"
                         value={portalConfirm}
-                        onChange={(e) => setPortalConfirm(e.target.value)}
-                        required
+                        onChange={(e) => {
+                          hasUserEditedRef.current = true;
+                          setPortalConfirm(e.target.value);
+                        }}
                       />
                     </div>
                   </div>
@@ -848,7 +996,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. Apex Security & Vigilance Force"
+                    placeholder="Enter company name"
                     value={formData.company.name}
                     onChange={(e) =>
                       setFormData({
@@ -865,7 +1013,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. Apex Security Force Pvt Ltd"
+                    placeholder="Enter registered legal name"
                     value={formData.company.registeredCompanyName}
                     onChange={(e) =>
                       setFormData({
@@ -888,6 +1036,7 @@ export default function AgencyOnboardingModal() {
                       })
                     }
                   >
+                    <option value="">Select Business Type</option>
                     {availableBusinessTypes.map((b) => (
                       <option key={b} value={b}>{b}</option>
                     ))}
@@ -899,7 +1048,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. REG-2022-ASVF-8891"
+                    placeholder="Enter registration number"
                     value={formData.company.registrationNumber}
                     onChange={(e) =>
                       setFormData({
@@ -915,7 +1064,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. 27AABCU9603R1Z5"
+                    placeholder="Enter GSTIN"
                     value={formData.company.gstin}
                     onChange={(e) =>
                       setFormData({
@@ -931,7 +1080,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. AABCU9603R"
+                    placeholder="Enter PAN number"
                     value={formData.company.pan}
                     onChange={(e) =>
                       setFormData({
@@ -947,7 +1096,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="email"
                     className="form-input"
-                    placeholder="dispatch@apexsecurity.com"
+                    placeholder="Enter company email address"
                     value={formData.company.companyEmail}
                     onChange={(e) =>
                       setFormData({
@@ -964,7 +1113,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="tel"
                     className="form-input"
-                    placeholder="+91 9888392041"
+                    placeholder="Enter company contact number"
                     value={formData.company.companyPhone}
                     onChange={(e) =>
                       setFormData({
@@ -981,6 +1130,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="number"
                     className="form-input"
+                    placeholder="Enter year of establishment"
                     value={formData.company.yearOfEstablishment}
                     onChange={(e) =>
                       setFormData({
@@ -996,6 +1146,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="number"
                     className="form-input"
+                    placeholder="Enter number of employees"
                     value={formData.company.numberOfEmployees}
                     onChange={(e) =>
                       setFormData({
@@ -1011,7 +1162,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="url"
                     className="form-input"
-                    placeholder="https://www.apexsecurity.com"
+                    placeholder="Enter company website URL"
                     value={formData.company.website}
                     onChange={(e) =>
                       setFormData({
@@ -1027,7 +1178,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="Building name, street, industrial layout"
+                    placeholder="Enter street address"
                     value={formData.company.addressLine1}
                     onChange={(e) =>
                       setFormData({
@@ -1044,7 +1195,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="Suite, unit, landmarks"
+                    placeholder="Enter suite, unit or landmark"
                     value={formData.company.addressLine2}
                     onChange={(e) =>
                       setFormData({
@@ -1060,6 +1211,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
+                    placeholder="Enter city"
                     value={formData.company.city}
                     onChange={(e) =>
                       setFormData({
@@ -1076,6 +1228,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
+                    placeholder="Enter state"
                     value={formData.company.state}
                     onChange={(e) =>
                       setFormData({
@@ -1092,6 +1245,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
+                    placeholder="Enter PIN code"
                     value={formData.company.pinCode}
                     onChange={(e) =>
                       setFormData({
@@ -1108,6 +1262,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
+                    placeholder="Enter country"
                     value={formData.company.country}
                     onChange={(e) =>
                       setFormData({
@@ -1124,7 +1279,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="Name of authorized person"
+                    placeholder="Enter authorized signatory name"
                     value={formData.company.authorizedSignatoryName}
                     onChange={(e) =>
                       setFormData({
@@ -1140,7 +1295,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. Managing Director"
+                    placeholder="Enter signatory designation"
                     value={formData.company.authorizedSignatoryDesignation}
                     onChange={(e) =>
                       setFormData({
@@ -1156,7 +1311,7 @@ export default function AgencyOnboardingModal() {
                   <textarea
                     className="form-input"
                     rows="2"
-                    placeholder="Business background, certifications, and service focus..."
+                    placeholder="Enter company overview and capabilities"
                     value={formData.company.description}
                     onChange={(e) =>
                       setFormData({
@@ -1185,6 +1340,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
+                    placeholder="Enter contact person name"
                     value={formData.contacts.primaryContactName}
                     onChange={(e) =>
                       setFormData({
@@ -1201,6 +1357,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
+                    placeholder="Enter contact designation"
                     value={formData.contacts.primaryContactDesignation}
                     onChange={(e) =>
                       setFormData({
@@ -1217,6 +1374,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="tel"
                     className="form-input"
+                    placeholder="Enter mobile number"
                     value={formData.contacts.primaryContactMobile}
                     onChange={(e) =>
                       setFormData({
@@ -1233,6 +1391,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="email"
                     className="form-input"
+                    placeholder="Enter email address"
                     value={formData.contacts.primaryContactEmail}
                     onChange={(e) =>
                       setFormData({
@@ -1249,6 +1408,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
+                    placeholder="Enter alternate contact person"
                     value={formData.contacts.alternateContactPerson}
                     onChange={(e) =>
                       setFormData({
@@ -1264,6 +1424,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="tel"
                     className="form-input"
+                    placeholder="Enter alternate mobile number"
                     value={formData.contacts.alternateContactMobile}
                     onChange={(e) =>
                       setFormData({
@@ -1279,6 +1440,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
+                    placeholder="Enter billing contact name"
                     value={formData.contacts.accountsBillingName}
                     onChange={(e) =>
                       setFormData({
@@ -1294,6 +1456,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="email"
                     className="form-input"
+                    placeholder="Enter billing email address"
                     value={formData.contacts.accountsBillingEmail}
                     onChange={(e) =>
                       setFormData({
@@ -1316,6 +1479,7 @@ export default function AgencyOnboardingModal() {
                       })
                     }
                   >
+                    <option value="">Select Contact Method</option>
                     {availableContactMethods.map((m) => (
                       <option key={m} value={m}>{m}</option>
                     ))}
@@ -1327,7 +1491,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="e.g. 09:00 AM - 06:00 PM"
+                    placeholder="Enter preferred contact hours"
                     value={formData.contacts.preferredContactTime}
                     onChange={(e) =>
                       setFormData({
@@ -1400,6 +1564,7 @@ export default function AgencyOnboardingModal() {
                         setNewService({ ...newService, category: e.target.value });
                       }}
                     >
+                      <option value="">Select Service Category</option>
                       {allCategoryNames.map((cat) => (
                         <option key={cat} value={cat}>{cat}</option>
                       ))}
@@ -1412,7 +1577,7 @@ export default function AgencyOnboardingModal() {
                     <input
                       type="text"
                       className="form-input"
-                      placeholder="e.g. CCTV & Optical Perimeter Alarm"
+                      placeholder="Enter specialization"
                       value={newService.specialization}
                       onChange={(e) => setNewService({ ...newService, specialization: e.target.value })}
                     />
@@ -1424,7 +1589,7 @@ export default function AgencyOnboardingModal() {
                       <input
                         type="text"
                         className="form-input"
-                        placeholder="Specify custom service..."
+                        placeholder="Enter custom service name"
                         value={newService.otherServiceName}
                         onChange={(e) => setNewService({ ...newService, otherServiceName: e.target.value })}
                       />
@@ -1436,6 +1601,7 @@ export default function AgencyOnboardingModal() {
                     <input
                       type="number"
                       className="form-input"
+                      placeholder="Enter years of experience"
                       value={newService.experienceYears}
                       onChange={(e) => setNewService({ ...newService, experienceYears: e.target.value })}
                     />
@@ -1446,7 +1612,7 @@ export default function AgencyOnboardingModal() {
                     <input
                       type="text"
                       className="form-input"
-                      placeholder="e.g. ISO 9001 / NFPA Certified"
+                      placeholder="Enter relevant certifications"
                       value={newService.certifications}
                       onChange={(e) => setNewService({ ...newService, certifications: e.target.value })}
                     />
@@ -1457,7 +1623,7 @@ export default function AgencyOnboardingModal() {
                     <input
                       type="text"
                       className="form-input"
-                      placeholder="e.g. 24/7 On-Call"
+                      placeholder="Enter service availability"
                       value={newService.availability}
                       onChange={(e) => setNewService({ ...newService, availability: e.target.value })}
                     />
@@ -1471,7 +1637,7 @@ export default function AgencyOnboardingModal() {
                       style={{ width: '100%' }}
                     >
                       <Plus size={16} />
-                      Add Another Service
+                      Add Service
                     </button>
                   </div>
                 </div>
@@ -1481,7 +1647,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="Description of operational scope, SLAs, and technical workforce..."
+                    placeholder="Enter service scope and operational details"
                     value={newService.description}
                     onChange={(e) => setNewService({ ...newService, description: e.target.value })}
                   />
@@ -1563,8 +1729,25 @@ export default function AgencyOnboardingModal() {
                   gap: '0.75rem'
                 }}
               >
-                <div style={{ fontWeight: 700, fontSize: '0.8125rem', color: 'var(--dark-navy)' }}>
-                  + Upload Company Document
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <div style={{ fontWeight: 700, fontSize: '0.8125rem', color: 'var(--dark-navy)' }}>
+                    + Upload Company Document
+                  </div>
+                  <label
+                    className="btn btn-primary btn-sm"
+                    style={{ cursor: isUploadingDocs ? 'wait' : 'pointer', opacity: isUploadingDocs ? 0.7 : 1 }}
+                  >
+                    {isUploadingDocs ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                    {isUploadingDocs ? 'Uploading...' : 'Upload Document File(s)'}
+                    <input
+                      type="file"
+                      multiple
+                      accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.csv,.txt"
+                      disabled={isUploadingDocs}
+                      onChange={handleUploadAgencyFiles}
+                      style={{ display: 'none' }}
+                    />
+                  </label>
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem' }}>
@@ -1575,6 +1758,7 @@ export default function AgencyOnboardingModal() {
                       value={newDoc.documentType}
                       onChange={(e) => setNewDoc({ ...newDoc, documentType: e.target.value })}
                     >
+                      <option value="">Select Document Type</option>
                       {AGENCY_DOCUMENT_TYPES.map((t) => (
                         <option key={t} value={t}>{t}</option>
                       ))}
@@ -1586,7 +1770,7 @@ export default function AgencyOnboardingModal() {
                     <input
                       type="text"
                       className="form-input"
-                      placeholder="e.g. gstin_registration.pdf"
+                      placeholder="Enter document file reference"
                       value={newDoc.fileName}
                       onChange={(e) => setNewDoc({ ...newDoc, fileName: e.target.value })}
                     />
@@ -1609,8 +1793,8 @@ export default function AgencyOnboardingModal() {
                       onClick={handleAddDocument}
                       style={{ width: '100%' }}
                     >
-                      <Upload size={14} />
-                      Attach Document
+                      <Plus size={14} />
+                      Add Reference
                     </button>
                   </div>
                 </div>
@@ -1620,7 +1804,7 @@ export default function AgencyOnboardingModal() {
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="Verification notes or policy number..."
+                    placeholder="Enter verification notes or policy number"
                     value={newDoc.remarks}
                     onChange={(e) => setNewDoc({ ...newDoc, remarks: e.target.value })}
                   />
@@ -1722,11 +1906,12 @@ export default function AgencyOnboardingModal() {
                   <label className="text-xs text-muted">Registration Status:</label>
                   <select
                     className="form-select"
-                    value={formData.registrationStatus}
+                    value={formData.registrationStatus === 'Draft' ? '' : formData.registrationStatus}
                     onChange={(e) => setFormData({ ...formData, registrationStatus: e.target.value })}
                     style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem' }}
                   >
-                    {REGISTRATION_STATUSES.map((st) => (
+                    <option value="">Select Registration Status</option>
+                    {REGISTRATION_STATUSES.filter((st) => st !== 'Draft').map((st) => (
                       <option key={st} value={st}>{st}</option>
                     ))}
                   </select>
@@ -1800,8 +1985,9 @@ export default function AgencyOnboardingModal() {
         >
           <button
             type="button"
-            className="btn btn-secondary"
-            onClick={() => setAgencyOnboardingModal({ isOpen: false, mode: 'create', agencyId: null })}
+            className="btn btn-cancel"
+            onClick={handleRequestClose}
+            disabled={isSaving}
           >
             Cancel
           </button>
@@ -1812,6 +1998,7 @@ export default function AgencyOnboardingModal() {
                 type="button"
                 className="btn btn-secondary"
                 onClick={() => setActiveStep(activeStep - 1)}
+                disabled={isSaving}
               >
                 Previous Step
               </button>
@@ -1822,31 +2009,34 @@ export default function AgencyOnboardingModal() {
                 type="button"
                 className="btn btn-primary"
                 onClick={() => setActiveStep(activeStep + 1)}
+                disabled={isSaving}
               >
-                Next Step →
+                Next Step &rarr;
               </button>
             ) : (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => handleSubmit('Draft')}
-                >
-                  Save as Draft
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => handleSubmit('Submitted')}
-                >
-                  <CheckCircle2 size={16} />
-                  Submit for Admin Review
-                </button>
-              </>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => handleSubmit()}
+                disabled={isSaving || isUploadingDocs}
+              >
+                <CheckCircle2 size={16} />
+                {isSaving ? 'Saving...' : 'Submit for Admin Review'}
+              </button>
             )}
           </div>
         </div>
       </div>
     </Modal>
+
+    <DraftConfirmDialog
+      isOpen={showDraftConfirm}
+      entityLabel="agency"
+      isSaving={isSaving}
+      onSaveDraft={handleSaveDraft}
+      onDiscard={closeImmediately}
+      onContinue={() => setShowDraftConfirm(false)}
+    />
+    </>
   );
 }

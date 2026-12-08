@@ -37,6 +37,10 @@ export default function ApartmentHero({ apartment }) {
   const occupancyRate = apartment.totalFlats > 0
     ? Math.round((apartment.occupiedFlats / apartment.totalFlats) * 100)
     : 0;
+  const displayLandArea =
+    apartment.landAreaValue && apartment.landAreaUnit
+      ? `${apartment.landAreaValue} ${apartment.landAreaUnit}`
+      : apartment.landArea;
 
   return (
     <div
@@ -46,7 +50,9 @@ export default function ApartmentHero({ apartment }) {
         width: '100%',
         borderRadius: 'var(--radius-lg)',
         overflow: 'hidden',
-        backgroundImage: `url("${apartment.image}")`,
+        backgroundImage: apartment.image
+          ? `url("${apartment.image}")`
+          : 'linear-gradient(135deg, #0F172A 0%, #1E3A8A 100%)',
         backgroundSize: 'cover',
         backgroundPosition: 'center',
         backgroundRepeat: 'no-repeat',
@@ -294,10 +300,10 @@ export default function ApartmentHero({ apartment }) {
                 <Calendar size={15} color="#93C5FD" />
                 Built {apartment.builtYear}
               </span>
-              {apartment.landArea && (
+              {displayLandArea && (
                 <>
                   <span>•</span>
-                  <span>Land Area: {apartment.landArea}</span>
+                  <span>Land Area: {displayLandArea}</span>
                 </>
               )}
             </div>

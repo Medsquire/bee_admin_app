@@ -4,7 +4,8 @@ import adminApi, {
   getAuthToken,
   setAuthToken,
   clearAuthToken,
-  resolveFileUrl
+  resolveFileUrl,
+  unresolveFileUrl
 } from '../services/adminApi';
 
 const AppContext = createContext(null);
@@ -178,14 +179,37 @@ function normalizeProperty(apt, existingApt = null) {
     vacantFlats = blocks.reduce((sum, b) => sum + (b.vacantFlats || 0), 0);
   }
 
+  const apartmentsList = Array.isArray(apt.apartments)
+    ? apt.apartments
+    : existingApt?.apartments || [];
+  const hasMultipleApartments =
+    apt.hasMultipleApartments !== undefined
+      ? Boolean(apt.hasMultipleApartments)
+      : Boolean(existingApt?.hasMultipleApartments || apartmentsList.length > 0);
+  const landAreaValue = apt.landAreaValue ?? existingApt?.landAreaValue ?? null;
+  const landAreaUnit = apt.landAreaUnit ?? existingApt?.landAreaUnit ?? '';
+  const resolvedImage =
+    apt.image !== undefined
+      ? (apt.image ? resolveFileUrl(apt.image) : '')
+      : (existingApt?.image || '');
+
   return {
     ...existingApt,
     ...apt,
-    image: resolveFileUrl(apt.image || existingApt?.image || '/Images/bee-community-master.jpg'),
+    image: resolvedImage,
     additionalImages: Array.isArray(apt.additionalImages)
-      ? apt.additionalImages.map(resolveFileUrl)
+      ? apt.additionalImages.filter(Boolean).map(resolveFileUrl)
       : existingApt?.additionalImages || [],
     features: Array.isArray(apt.features) ? apt.features : existingApt?.features || [],
+    landAreaValue,
+    landAreaUnit,
+    landArea:
+      apt.landArea ||
+      (landAreaValue && landAreaUnit ? `${landAreaValue} ${landAreaUnit}` : existingApt?.landArea || ''),
+    hasMultipleApartments,
+    apartments: apartmentsList,
+    latitude: apt.latitude !== undefined ? apt.latitude : existingApt?.latitude ?? null,
+    longitude: apt.longitude !== undefined ? apt.longitude : existingApt?.longitude ?? null,
     blocks,
     documents,
     rwa,
@@ -611,7 +635,13 @@ export function AppProvider({ children }) {
   const applyLookups = useCallback((lookups) => {
     if (!lookups) return;
     if (Array.isArray(lookups.propertyTypes) && lookups.propertyTypes.length > 0) {
-      setPropertyTypes(lookups.propertyTypes);
+      const cleanedTypes = lookups.propertyTypes.filter(
+        (t) => !['other', 'others', 'villa'].includes(String(t || '').trim().toLowerCase())
+      );
+      if (!cleanedTypes.some((t) => t.toLowerCase() === 'villas')) {
+        cleanedTypes.push('Villas');
+      }
+      setPropertyTypes(cleanedTypes);
     }
     if (Array.isArray(lookups.propertyStatuses) && lookups.propertyStatuses.length > 0) {
       setPropertyStatuses(lookups.propertyStatuses);
@@ -857,19 +887,38 @@ export function AppProvider({ children }) {
   // AUTHENTICATION ACTIONS
   // ==========================================
 
-  const login = async (username, password) => {
-    const trimmedUser = (username || '').trim();
-    const trimmedPass = (password || '').trim();
+  const login = async (identifier, password) => {
+    const trimmedId = (identifier || '').trim();
+    const rawPassword = password ?? '';
 
-    if (!trimmedUser) {
-      return { success: false, error: 'Please enter your admin username or email address.' };
+    if (!trimmedId) {
+      return { success: false, error: 'Please enter your email address or mobile number.' };
     }
-    if (!trimmedPass) {
-      return { success: false, error: 'Please enter your admin password.' };
+    if (!rawPassword) {
+      return { success: false, error: 'Please enter your password.' };
+    }
+
+    const isEmail = trimmedId.includes('@');
+    const digitsOnly = trimmedId.replace(/[\s\-+()]/g, '');
+    const isPhone = !isEmail && /^\d{10,15}$/.test(digitsOnly);
+
+    if (isEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedId)) {
+      return { success: false, error: 'Please enter a valid email address.' };
+    }
+    if (!isEmail && !isPhone) {
+      return {
+        success: false,
+        error: 'Please enter a valid email address or mobile number.'
+      };
     }
 
     try {
-      const authRes = await adminApi.login({ username: trimmedUser, password: trimmedPass });
+      const authRes = await adminApi.login({
+        email: isEmail ? trimmedId : undefined,
+        phone: isPhone ? trimmedId : undefined,
+        identifier: trimmedId,
+        password: rawPassword
+      });
       const token = authRes?.accessToken || authRes?.token || authRes?.user?.token;
       if (!token) {
         return {
@@ -879,16 +928,12 @@ export function AppProvider({ children }) {
       }
 
       setAuthToken(token);
-      const userObj = normalizeUser(
-        authRes?.user,
-        trimmedUser.includes('@') ? trimmedUser : ''
-      );
+      const userObj = normalizeUser(authRes?.user, isEmail ? trimmedId : '');
       sessionStorage.setItem('bee_admin_auth', 'true');
       sessionStorage.setItem('bee_admin_user', JSON.stringify(userObj));
       setCurrentUser(userObj);
       setIsAuthenticated(true);
       setActivePage('dashboard');
-      addToast(`Welcome back, ${userObj.name}. Authenticated as ${userObj.role}.`);
 
       await loadInitialData();
       return { success: true, user: userObj };
@@ -897,7 +942,7 @@ export function AppProvider({ children }) {
       sessionStorage.removeItem('bee_admin_auth');
       return {
         success: false,
-        error: err.message || 'Invalid credentials. Please verify your admin username and password.'
+        error: err.message || 'Invalid email/mobile number or password.'
       };
     }
   };
@@ -921,7 +966,6 @@ export function AppProvider({ children }) {
     setSelectedFloorId(null);
     setSelectedFlatNumber(null);
     setActivePage('dashboard');
-    addToast('You have been signed out successfully.', 'info');
   };
 
   // ==========================================
@@ -1359,10 +1403,32 @@ export function AppProvider({ children }) {
   // ==========================================
 
   const buildPropertyCommandPayload = (data) => {
-    const code = data.code || `BR-${Math.floor(100 + Math.random() * 900)}`;
-    const blocks = (data.blocks || []).map((b) => ({
+    const isDraft = (data.status || '') === 'Draft';
+    const code = (data.code || '').trim();
+    const numericArea =
+      data.landAreaValue !== undefined && data.landAreaValue !== null && data.landAreaValue !== ''
+        ? Number(data.landAreaValue)
+        : null;
+    const unit = (data.landAreaUnit || '').trim();
+    const formattedLandArea =
+      numericArea !== null && !Number.isNaN(numericArea) && unit
+        ? `${numericArea} ${unit}`
+        : (data.landArea || '').trim();
+
+    const apartmentsPayload = Array.isArray(data.apartments)
+      ? data.apartments.map((ap, idx) => ({
+          id: ap.id || `ap-${idx + 1}`,
+          code: (ap.code || '').trim() || `APT-${idx + 1}`,
+          name: (ap.name || '').trim(),
+          description: (ap.description || '').trim()
+        }))
+      : [];
+
+    const blocks = (data.blocks || []).map((b, bIdx) => ({
       ...b,
-      code: b.code || `Block-${(b.name || 'A').split(' ')[0]}`,
+      apartmentId: b.apartmentId || null,
+      apartmentCode: b.apartmentCode || null,
+      code: (b.code || '').trim() || `Block-${(b.name || `${bIdx + 1}`).split(' ')[0]}`,
       wing: b.wing || '',
       elevators: Number(b.elevators) || 2,
       powerBackup: b.powerBackup || '100% DG Backed',
@@ -1393,9 +1459,9 @@ export function AppProvider({ children }) {
       id: d.id,
       name: d.name,
       category: d.category,
-      fileUrl: d.rawFileUrl || d.fileUrl || '',
+      fileUrl: unresolveFileUrl(d.rawFileUrl || d.fileUrl || ''),
       fileType: d.fileType || 'application/pdf',
-      fileSize: d.fileSize || '2.4 MB',
+      fileSize: d.fileSize || '—',
       fileSizeBytes: Number(d.fileSizeBytes) || 0,
       description: d.description || '',
       uploadDate: d.uploadDate || new Date().toISOString().split('T')[0]
@@ -1403,28 +1469,40 @@ export function AppProvider({ children }) {
 
     return {
       code,
-      name: data.name,
-      tagline: data.tagline || 'Residential Community',
-      propertyType: data.propertyType || 'Residential Apartment',
+      name: (data.name || '').trim(),
+      tagline: data.tagline || '',
+      propertyType: data.propertyType || (isDraft ? '' : 'Residential Apartment'),
       status: data.status || 'Active - Optimal',
       address: data.address || '',
       address2: data.address2 || '',
-      city: data.city || 'Hyderabad',
-      state: data.state || 'Telangana',
-      zip: data.zip || '500032',
-      country: data.country || 'India',
+      city: data.city || '',
+      state: data.state || '',
+      zip: data.zip || '',
+      country: data.country || '',
       mapLink: data.mapLink || '',
-      latitude: data.latitude !== undefined && data.latitude !== '' ? Number(data.latitude) : null,
-      longitude: data.longitude !== undefined && data.longitude !== '' ? Number(data.longitude) : null,
-      image: data.image || '/Images/bee-community-master.jpg',
-      additionalImages: Array.isArray(data.additionalImages) ? data.additionalImages : [],
+      latitude:
+        data.latitude !== undefined && data.latitude !== null && data.latitude !== ''
+          ? Number(data.latitude)
+          : null,
+      longitude:
+        data.longitude !== undefined && data.longitude !== null && data.longitude !== ''
+          ? Number(data.longitude)
+          : null,
+      image: unresolveFileUrl(data.image || ''),
+      additionalImages: Array.isArray(data.additionalImages)
+        ? data.additionalImages.filter(Boolean).map(unresolveFileUrl)
+        : [],
       builtYear: Number(data.builtYear) || new Date().getFullYear(),
-      registrationNumber: data.registrationNumber || `REG-${code}-2026`,
-      landArea: data.landArea || '12.0 Acres',
-      description: data.description || 'Master community registered with Bee Property.',
-      propertyManager: data.propertyManager || 'Admin Operations Desk',
-      propertyManagerContact: data.propertyManagerContact || '+91 9811001122',
-      emergencyContact: data.emergencyContact || '+91 9811191100',
+      registrationNumber: data.registrationNumber || '',
+      landArea: formattedLandArea,
+      landAreaValue: numericArea !== null && !Number.isNaN(numericArea) ? numericArea : null,
+      landAreaUnit: unit,
+      hasMultipleApartments: Boolean(data.hasMultipleApartments),
+      apartments: apartmentsPayload,
+      description: data.description || '',
+      propertyManager: data.propertyManager || '',
+      propertyManagerContact: data.propertyManagerContact || '',
+      emergencyContact: data.emergencyContact || '',
       internalNotes: data.internalNotes || '',
       rwaStatus: data.rwaStatus || 'Not Registered',
       blocks,
@@ -1440,7 +1518,11 @@ export function AppProvider({ children }) {
       if (normalized) {
         setApartments((prev) => [normalized, ...prev]);
       }
-      addToast(`Property "${normalized?.name || payload.name}" registered successfully.`);
+      if (payload.status === 'Draft') {
+        addToast('Property saved as draft.');
+      } else {
+        addToast('Property added successfully');
+      }
       await refreshDashboardAndActivities();
       return normalized?.id || null;
     } catch (err) {
@@ -1450,6 +1532,7 @@ export function AppProvider({ children }) {
   };
 
   const updateProperty = async (propertyId, updatedData) => {
+    const existing = apartments.find((a) => a.id === propertyId);
     try {
       const payload = buildPropertyCommandPayload(updatedData);
       const updated = await adminApi.updateProperty(propertyId, payload);
@@ -1461,7 +1544,13 @@ export function AppProvider({ children }) {
       } else {
         await hydratePropertyDetail(propertyId);
       }
-      addToast('Property details updated successfully.');
+      if (payload.status === 'Draft') {
+        addToast('Property draft updated.');
+      } else if (existing?.status === 'Draft') {
+        addToast('Property added successfully');
+      } else {
+        addToast('Property details updated successfully.');
+      }
       await refreshDashboardAndActivities();
       return true;
     } catch (err) {
@@ -1766,49 +1855,54 @@ export function AppProvider({ children }) {
   // ==========================================
 
   const buildAgencyCommandPayload = (agencyData) => {
-    const name = agencyData.name || agencyData.company?.name || 'Service Partner';
+    const isDraft = (agencyData.registrationStatus || '') === 'Draft';
+    const name = (agencyData.name || agencyData.company?.name || '').trim();
     const initials =
       agencyData.logoText ||
-      name
-        .split(' ')
-        .map((w) => w[0])
-        .slice(0, 4)
-        .join('')
-        .toUpperCase();
+      (name
+        ? name
+            .split(' ')
+            .filter(Boolean)
+            .map((w) => w[0])
+            .slice(0, 4)
+            .join('')
+            .toUpperCase()
+        : '');
 
     const company = agencyData.company
       ? {
           ...agencyData.company,
-          yearOfEstablishment: Number(agencyData.company.yearOfEstablishment) || 2020,
-          numberOfEmployees: Number(agencyData.company.numberOfEmployees) || 10
+          yearOfEstablishment: Number(agencyData.company.yearOfEstablishment) || 0,
+          numberOfEmployees: Number(agencyData.company.numberOfEmployees) || 0
         }
       : undefined;
 
     const services = (agencyData.services || []).map((s) => ({
       ...s,
-      experienceYears: Number(s.experienceYears ?? s.yearsOfExperience) || 1
+      experienceYears: Number(s.experienceYears ?? s.yearsOfExperience) || 0
     }));
 
     const documents = (agencyData.documents || []).map((d) => ({
       ...d,
-      fileUrl: d.rawFileUrl || d.fileUrl || '',
+      fileUrl: unresolveFileUrl(d.rawFileUrl || d.fileUrl || ''),
       fileSizeBytes: Number(d.fileSizeBytes) || 0
     }));
+
+    const categories =
+      Array.isArray(agencyData.categories) && agencyData.categories.filter(Boolean).length > 0
+        ? agencyData.categories.filter(Boolean)
+        : [agencyData.category || services[0]?.category].filter(Boolean);
 
     return {
       ...agencyData,
       name,
-      category:
-        agencyData.category || agencyData.categories?.[0] || services[0]?.category || 'Facility Management',
-      categories:
-        Array.isArray(agencyData.categories) && agencyData.categories.length > 0
-          ? agencyData.categories
-          : [agencyData.category || services[0]?.category || 'Facility Management'],
+      category: agencyData.category || categories[0] || services[0]?.category || '',
+      categories,
       logoText: initials,
       contactPerson:
         agencyData.contactPerson ||
         `${agencyData.agent?.firstName || ''} ${agencyData.agent?.lastName || ''}`.trim() ||
-        'Primary Contact',
+        '',
       phone:
         agencyData.phone ||
         agencyData.company?.companyPhone ||
@@ -1819,25 +1913,25 @@ export function AppProvider({ children }) {
         agencyData.company?.companyEmail ||
         agencyData.agent?.email ||
         '',
-      agreementStatus:
-        agencyData.agreementStatus ||
-        (agencyData.registrationStatus === 'Approved for Property Assignment'
-          ? 'Approved (Eligible for Property Assignment)'
-          : `Registration ${agencyData.registrationStatus || 'Submitted'}`),
-      availabilityStatus: agencyData.availabilityStatus || 'Available',
-      totalPersonnel: Number(agencyData.totalPersonnel) || Number(company?.numberOfEmployees) || 10,
+      agreementStatus: isDraft
+        ? 'Draft'
+        : agencyData.agreementStatus ||
+          (agencyData.registrationStatus === 'Approved for Property Assignment'
+            ? 'Approved (Eligible for Property Assignment)'
+            : `Registration ${agencyData.registrationStatus || 'Submitted'}`),
+      availabilityStatus: agencyData.availabilityStatus || (isDraft ? '' : 'Available'),
+      totalPersonnel: Number(agencyData.totalPersonnel) || Number(company?.numberOfEmployees) || 0,
       allocatedPersonnel: Number(agencyData.allocatedPersonnel) || 0,
       availablePersonnel:
-        agencyData.availablePersonnel !== undefined
+        agencyData.availablePersonnel !== undefined && agencyData.availablePersonnel !== ''
           ? Number(agencyData.availablePersonnel)
-          : Number(agencyData.totalPersonnel) || Number(company?.numberOfEmployees) || 10,
+          : Number(agencyData.totalPersonnel) || Number(company?.numberOfEmployees) || 0,
       onLeavePersonnel: Number(agencyData.onLeavePersonnel) || 0,
       activeAssignmentsCount: Number(agencyData.activeAssignmentsCount) || 0,
       registrationStatus: agencyData.registrationStatus || 'Submitted',
       submissionDate: agencyData.submissionDate || new Date().toISOString().split('T')[0],
-      termsAccepted: agencyData.termsAccepted !== undefined ? Boolean(agencyData.termsAccepted) : true,
-      declarationAccepted:
-        agencyData.declarationAccepted !== undefined ? Boolean(agencyData.declarationAccepted) : true,
+      termsAccepted: Boolean(agencyData.termsAccepted),
+      declarationAccepted: Boolean(agencyData.declarationAccepted),
       company,
       services,
       documents
@@ -1852,7 +1946,11 @@ export function AppProvider({ children }) {
       if (normalized) {
         setAgencies((prev) => [normalized, ...prev]);
       }
-      addToast(`Agency "${normalized?.name || payload.name}" onboarding record created.`);
+      if (payload.registrationStatus === 'Draft') {
+        addToast('Agency saved as draft.');
+      } else {
+        addToast('Agency added successfully');
+      }
       await refreshDashboardAndActivities();
       return normalized?.id || null;
     } catch (err) {
@@ -1863,6 +1961,7 @@ export function AppProvider({ children }) {
 
   const updateAgency = async (agencyId, updatedData) => {
     const existing = agencies.find((a) => a.id === agencyId) || {};
+    const wasDraft = existing?.registrationStatus === 'Draft';
     try {
       const payload = buildAgencyCommandPayload({ ...existing, ...updatedData, id: agencyId });
       const updated = await adminApi.updateAgency(agencyId, payload);
@@ -1874,7 +1973,13 @@ export function AppProvider({ children }) {
       } else {
         await hydrateAgencyDetail(agencyId);
       }
-      addToast('Agency profile updated successfully.');
+      if (payload.registrationStatus === 'Draft') {
+        addToast('Agency draft updated.');
+      } else if (wasDraft) {
+        addToast('Agency added successfully');
+      } else {
+        addToast('Agency profile updated successfully.');
+      }
       await refreshDashboardAndActivities();
       return true;
     } catch (err) {
@@ -2341,36 +2446,37 @@ export function AppProvider({ children }) {
 
   // Calculated System Metrics for Dashboard & Headers (merged with live backend metrics)
   const metrics = useMemo(() => {
-    let totalApartments = apartments.length;
+    const activeApartments = apartments.filter((apt) => apt.status !== 'Draft');
+    const activeAgenciesList = agencies.filter((a) => a.registrationStatus !== 'Draft');
     let totalBlocks = 0;
     let totalFlats = 0;
     let occupiedFlats = 0;
     let vacantFlats = 0;
 
-    apartments.forEach((apt) => {
+    activeApartments.forEach((apt) => {
       totalBlocks += apt.totalBlocks || apt.blocks?.length || 0;
       totalFlats += apt.totalFlats || 0;
       occupiedFlats += apt.occupiedFlats || 0;
       vacantFlats += apt.vacantFlats || 0;
     });
 
-    const activeAgencies = agencies.filter(
+    const activeAgencies = activeAgenciesList.filter(
       (a) =>
         (a.agreementStatus || '').includes('Active') ||
         a.registrationStatus === 'Approved for Property Assignment'
     ).length;
 
-    const availableAgencies = agencies.filter(
+    const availableAgencies = activeAgenciesList.filter(
       (a) =>
         a.availabilityStatus === 'Available' ||
         a.availabilityStatus === 'Partially Available'
     ).length;
 
-    const currentlyAssignedAgencies = agencies.filter(
+    const currentlyAssignedAgencies = activeAgenciesList.filter(
       (a) => (a.allocatedPersonnel || 0) > 0
     ).length;
 
-    const totalAllocatedPersonnel = agencies.reduce(
+    const totalAllocatedPersonnel = activeAgenciesList.reduce(
       (acc, a) => acc + (a.allocatedPersonnel || 0),
       0
     );
@@ -2378,7 +2484,7 @@ export function AppProvider({ children }) {
     let pendingAgencyRegistrations = 0;
     let pendingPropertyAssignments = 0;
 
-    agencies.forEach((ag) => {
+    activeAgenciesList.forEach((ag) => {
       if (ag.registrationStatus === 'Submitted' || ag.registrationStatus === 'Under Review') {
         pendingAgencyRegistrations++;
       }
@@ -2409,7 +2515,7 @@ export function AppProvider({ children }) {
     ).length;
 
     return {
-      totalApartments: apartments.length || dashboardMetrics?.totalApartments || 0,
+      totalApartments: activeApartments.length || dashboardMetrics?.totalApartments || 0,
       totalBlocks: totalBlocks || dashboardMetrics?.totalBlocks || 0,
       totalFlats: totalFlats || dashboardMetrics?.totalFlats || 0,
       occupiedFlats: occupiedFlats || dashboardMetrics?.occupiedFlats || 0,

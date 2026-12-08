@@ -1,10 +1,18 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
-import { LayoutDashboard, Building2, Briefcase, Settings, X } from 'lucide-react';
+import { LayoutDashboard, Building2, Briefcase, Settings, LogOut, X } from 'lucide-react';
 import logoImg from '../../assets/logo.jpg';
 
 export default function Sidebar() {
-  const { activePage, navigateTo, isMobileSidebarOpen, setIsMobileSidebarOpen, metrics } = useApp();
+  const {
+    activePage,
+    navigateTo,
+    isMobileSidebarOpen,
+    setIsMobileSidebarOpen,
+    metrics,
+    currentUser,
+    logout
+  } = useApp();
 
   const navItems = [
     {
@@ -27,6 +35,10 @@ export default function Sidebar() {
     }
   ];
 
+  const userInitials = currentUser?.initials || 'AD';
+  const userName = currentUser?.name || 'System Administrator';
+  const userSubtitle = currentUser?.role || currentUser?.email || 'Super Admin';
+
   return (
     <>
       {/* Mobile Backdrop */}
@@ -35,7 +47,7 @@ export default function Sidebar() {
         onClick={() => setIsMobileSidebarOpen(false)}
       />
 
-      <aside className={`sidebar ${isMobileSidebarOpen ? 'open' : ''}`}>
+      <aside className={`sidebar sidebar-blue-theme ${isMobileSidebarOpen ? 'open' : ''}`}>
         {/* Brand Header */}
         <div className="sidebar-header">
           <div
@@ -43,7 +55,7 @@ export default function Sidebar() {
             style={{
               background: '#FFFFFF',
               padding: '2px',
-              border: '1px solid rgba(226, 232, 240, 0.9)',
+              border: '1px solid rgba(147, 197, 253, 0.45)',
               overflow: 'hidden'
             }}
           >
@@ -65,7 +77,7 @@ export default function Sidebar() {
           {isMobileSidebarOpen && (
             <button
               type="button"
-              className="btn btn-ghost btn-icon-sm"
+              className="btn btn-ghost btn-icon-sm sidebar-mobile-close"
               onClick={() => setIsMobileSidebarOpen(false)}
               aria-label="Close menu"
             >
@@ -74,12 +86,9 @@ export default function Sidebar() {
           )}
         </div>
 
-        {/* Navigation List strictly limited to the required pages */}
+        {/* Navigation List */}
         <nav className="sidebar-nav">
-          <div
-            className="text-xs font-semibold"
-            style={{ color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '0 0.5rem 0.5rem' }}
-          >
+          <div className="sidebar-section-label">
             Management
           </div>
           {navItems.map((item) => {
@@ -96,20 +105,17 @@ export default function Sidebar() {
                   if (isMobileSidebarOpen) setIsMobileSidebarOpen(false);
                 }}
               >
-                <Icon size={18} strokeWidth={isActive ? 2.4 : 2} style={{ flexShrink: 0 }} />
-                <span style={{ flex: 1, textAlign: 'left' }}>{item.label}</span>
+                <Icon
+                  size={18}
+                  strokeWidth={isActive ? 2.3 : 2}
+                  className="nav-item-icon"
+                  style={{ flexShrink: 0 }}
+                />
+                <span className="nav-item-label" style={{ flex: 1, textAlign: 'left' }}>
+                  {item.label}
+                </span>
                 {item.badge !== null && (
-                  <span
-                    style={{
-                      fontSize: '0.6875rem',
-                      fontWeight: 600,
-                      padding: '0.15rem 0.45rem',
-                      borderRadius: 'var(--radius-full)',
-                      backgroundColor: isActive ? 'var(--primary-blue)' : 'var(--bg-subtle)',
-                      border: isActive ? 'none' : '1px solid var(--border-color)',
-                      color: isActive ? '#FFFFFF' : 'var(--text-secondary)'
-                    }}
-                  >
+                  <span className={`nav-item-badge ${isActive ? 'active' : ''}`}>
                     {item.badge}
                   </span>
                 )}
@@ -118,8 +124,8 @@ export default function Sidebar() {
           })}
         </nav>
 
-        {/* Sidebar Footer: Replaced entire bottom area with a single Settings navigation button */}
-        <div className="sidebar-footer" style={{ padding: '0.875rem 0.75rem', borderTop: '1px solid var(--border-color)' }}>
+        {/* Sidebar Footer: Settings + Admin Profile + Logout */}
+        <div className="sidebar-footer">
           <button
             type="button"
             className={`nav-item ${activePage === 'settings' ? 'active' : ''}`}
@@ -129,8 +135,39 @@ export default function Sidebar() {
             }}
             style={{ width: '100%', margin: 0 }}
           >
-            <Settings size={18} strokeWidth={activePage === 'settings' ? 2.4 : 2} style={{ flexShrink: 0 }} />
-            <span style={{ flex: 1, textAlign: 'left' }}>Settings</span>
+            <Settings
+              size={18}
+              strokeWidth={activePage === 'settings' ? 2.3 : 2}
+              className="nav-item-icon"
+              style={{ flexShrink: 0 }}
+            />
+            <span className="nav-item-label" style={{ flex: 1, textAlign: 'left' }}>
+              Settings
+            </span>
+          </button>
+
+          {/* Profile Card */}
+          <div className="sidebar-profile-card">
+            <div className="sidebar-profile-avatar">
+              {userInitials}
+            </div>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div className="sidebar-profile-name">{userName}</div>
+              <div className="sidebar-profile-role">{userSubtitle}</div>
+            </div>
+          </div>
+
+          {/* Logout Button */}
+          <button
+            type="button"
+            className="sidebar-logout-btn"
+            onClick={() => {
+              if (isMobileSidebarOpen) setIsMobileSidebarOpen(false);
+              logout();
+            }}
+          >
+            <LogOut size={16} strokeWidth={2.2} style={{ flexShrink: 0 }} />
+            <span>Logout</span>
           </button>
         </div>
       </aside>

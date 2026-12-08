@@ -121,7 +121,15 @@ export const PROPERTY_TYPES = [
   'Residential Apartment',
   'Gated Community',
   'Residential Township',
-  'Other'
+  'Villas'
+];
+
+export const LAND_AREA_UNITS = [
+  'Acres',
+  'Square Feet (sq ft)',
+  'Square Yards (sq yd)',
+  'Square Metres (sq m)',
+  'Hectares'
 ];
 
 export const PROPERTY_STATUSES = [

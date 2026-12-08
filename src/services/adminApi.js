@@ -43,6 +43,17 @@ export function resolveFileUrl(url) {
   return trimmed;
 }
 
+export function unresolveFileUrl(url) {
+  if (!url) return '';
+  const trimmed = String(url).trim();
+  if (!trimmed) return '';
+  if (WEB_API_BASE && trimmed.startsWith(WEB_API_BASE)) {
+    const rest = trimmed.slice(WEB_API_BASE.length);
+    return rest.startsWith('/') ? rest : `/${rest}`;
+  }
+  return trimmed;
+}
+
 function buildQuery(params = {}) {
   const searchParams = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
@@ -115,7 +126,9 @@ export const adminApi = {
     return apiRequest('/api/Auth/login', {
       method: 'POST',
       body: {
-        username: credentials.username,
+        email: credentials.email || null,
+        phone: credentials.phone || null,
+        identifier: credentials.identifier || credentials.email || credentials.phone || '',
         password: credentials.password
       },
       skipAuth: true

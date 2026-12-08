@@ -36,19 +36,29 @@ export default function Dashboard() {
 
   const recentMaintenance = maintenanceRequests.slice(0, 5);
 
+  const activeApartments = React.useMemo(
+    () => apartments.filter((apt) => apt.status !== 'Draft'),
+    [apartments]
+  );
+
+  const activeAgenciesList = React.useMemo(
+    () => agencies.filter((ag) => ag.registrationStatus !== 'Draft'),
+    [agencies]
+  );
+
   const agencyCategoriesSummary = React.useMemo(() => {
     const map = {};
-    agencies.forEach((ag) => {
+    activeAgenciesList.forEach((ag) => {
       (ag.categories || []).forEach((cat) => {
         map[cat] = (map[cat] || 0) + 1;
       });
     });
     return Object.entries(map).sort((a, b) => b[1] - a[1]);
-  }, [agencies]);
+  }, [activeAgenciesList]);
 
   const recentAssignments = React.useMemo(() => {
     const list = [];
-    agencies.forEach((ag) => {
+    activeAgenciesList.forEach((ag) => {
       if (ag.assignments) {
         ag.assignments.forEach((as) => {
           list.push({ ...as, agencyName: ag.name, agencyCategory: ag.category, agencyId: ag.id });
@@ -56,18 +66,18 @@ export default function Dashboard() {
       }
     });
     return list.slice(0, 4);
-  }, [agencies]);
+  }, [activeAgenciesList]);
 
   // Pending approval requests for quick admin action
   const pendingRegistrations = React.useMemo(() => {
-    return agencies.filter(
+    return activeAgenciesList.filter(
       (ag) => ag.registrationStatus === 'Submitted' || ag.registrationStatus === 'Under Review'
     );
-  }, [agencies]);
+  }, [activeAgenciesList]);
 
   const pendingPropertyAssignments = React.useMemo(() => {
     const list = [];
-    agencies.forEach((ag) => {
+    activeAgenciesList.forEach((ag) => {
       (ag.propertyAssignments || []).forEach((pa) => {
         if (pa.status === 'Submitted for Approval' || pa.status === 'Under Review') {
           list.push({ ...pa, agencyId: ag.id, agencyName: ag.name });
@@ -75,7 +85,7 @@ export default function Dashboard() {
       });
     });
     return list;
-  }, [agencies]);
+  }, [activeAgenciesList]);
 
   const getActivityIcon = (type) => {
     switch (type) {
@@ -193,7 +203,7 @@ export default function Dashboard() {
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.25rem' }}>
-          {apartments.map((apartment) => {
+          {activeApartments.map((apartment) => {
             const occupancyRate = apartment.totalFlats > 0
               ? Math.round((apartment.occupiedFlats / apartment.totalFlats) * 100)
               : 0;
@@ -206,13 +216,35 @@ export default function Dashboard() {
                 style={{ display: 'flex', flexDirection: 'column' }}
               >
                 {/* Image */}
-                <div style={{ position: 'relative', height: '160px', overflow: 'hidden' }}>
-                  <img
-                    src={apartment.image}
-                    alt={apartment.name}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                    loading="lazy"
-                  />
+                <div
+                  style={{
+                    position: 'relative',
+                    height: '160px',
+                    overflow: 'hidden',
+                    background: 'linear-gradient(135deg, #0F172A 0%, #1E3A8A 100%)'
+                  }}
+                >
+                  {apartment.image ? (
+                    <img
+                      src={apartment.image}
+                      alt={apartment.name}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      loading="lazy"
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        color: '#BFDBFE'
+                      }}
+                    >
+                      <Building2 size={32} />
+                    </div>
+                  )}
                   <div style={{ position: 'absolute', top: '0.75rem', left: '0.75rem' }}>
                     <StatusBadge status={apartment.rwaStatus === 'Active' ? 'Active' : 'Not Registered'} />
                   </div>

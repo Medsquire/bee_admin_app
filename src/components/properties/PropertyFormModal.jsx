@@ -1,24 +1,725 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import Modal from '../common/Modal';
+import DraftConfirmDialog from '../common/DraftConfirmDialog';
+import InteractiveLocationPicker from './InteractiveLocationPicker';
 import { useApp } from '../../context/AppContext';
+import adminApi, { resolveFileUrl, unresolveFileUrl } from '../../services/adminApi';
 import {
   PROPERTY_TYPES,
   PROPERTY_STATUSES,
-  PROPERTY_DOCUMENT_CATEGORIES
+  PROPERTY_DOCUMENT_CATEGORIES,
+  LAND_AREA_UNITS
 } from '../../data/constants';
+import { generateTowerFloors, findDuplicateFlatNumbers } from '../../utils/flatGenerator';
 import {
   Building2,
   MapPin,
-  Image,
+  Image as ImageIcon,
   Layers,
   FileText,
   Shield,
   Plus,
   Trash2,
   CheckCircle2,
-  Upload
+  Upload,
+  ChevronDown,
+  ChevronUp,
+  Star,
+  AlertCircle,
+  Loader2,
+  RefreshCw,
+  Building
 } from 'lucide-react';
-import InteractiveLocationPicker from './InteractiveLocationPicker';
+
+const STEPS = [
+  { id: 'basic', label: '1. Basic Info', icon: Building2 },
+  { id: 'location', label: '2. Location', icon: MapPin },
+  { id: 'images', label: '3. Images', icon: ImageIcon },
+  { id: 'structure', label: '4. Structure', icon: Layers },
+  { id: 'documents', label: '5. Documents', icon: FileText },
+  { id: 'management', label: '6. Management', icon: Shield }
+];
+
+function createEmptyPropertyForm() {
+  return {
+    name: '',
+    code: '',
+    propertyType: '',
+    status: '',
+    registrationNumber: '',
+    builtYear: '',
+    landAreaValue: '',
+    landAreaUnit: '',
+    landArea: '',
+    tagline: '',
+    description: '',
+    address: '',
+    address2: '',
+    city: '',
+    state: '',
+    zip: '',
+    country: '',
+    latitude: '',
+    longitude: '',
+    mapLink: '',
+    image: '',
+    additionalImages: [],
+    hasMultipleApartments: null,
+    apartments: [],
+    blocks: [],
+    documents: [],
+    propertyManager: '',
+    propertyManagerContact: '',
+    emergencyContact: ''
+  };
+}
+
+function parseLegacyLandArea(landAreaStr) {
+  if (!landAreaStr) return { value: '', unit: '' };
+  const match = String(landAreaStr).trim().match(/^([\d.]+)\s+(.+)$/);
+  if (!match) return { value: '', unit: '' };
+  const numVal = match[1];
+  const rawUnit = match[2].trim();
+  const matchedUnit =
+    LAND_AREA_UNITS.find((u) => u.toLowerCase() === rawUnit.toLowerCase()) ||
+    LAND_AREA_UNITS.find((u) => u.toLowerCase().includes(rawUnit.toLowerCase())) ||
+    '';
+  return { value: numVal, unit: matchedUnit };
+}
+
+function hydrateFormFromProperty(apt) {
+  const parsedArea =
+    apt.landAreaValue !== null && apt.landAreaValue !== undefined && apt.landAreaValue !== ''
+      ? { value: String(apt.landAreaValue), unit: apt.landAreaUnit || '' }
+      : parseLegacyLandArea(apt.landArea);
+
+  const apartmentsList = Array.isArray(apt.apartments)
+    ? apt.apartments.map((ap, idx) => ({
+        id: ap.id || `ap-${idx + 1}`,
+        code: ap.code || '',
+        name: ap.name || '',
+        description: ap.description || ''
+      }))
+    : [];
+
+  const blocksList = Array.isArray(apt.blocks)
+    ? JSON.parse(JSON.stringify(apt.blocks))
+    : [];
+
+  let hasMultipleApartments = null;
+  if (apt.hasMultipleApartments === true || apartmentsList.length > 0) {
+    hasMultipleApartments = true;
+  } else if (apt.hasMultipleApartments === false && blocksList.length > 0) {
+    hasMultipleApartments = false;
+  } else if (apt.status && apt.status !== 'Draft') {
+    hasMultipleApartments = false;
+  }
+
+  return {
+    name: apt.name || '',
+    code: apt.code || '',
+    propertyType: apt.propertyType || '',
+    status: apt.status || '',
+    registrationNumber: apt.registrationNumber || '',
+    builtYear: apt.builtYear ? String(apt.builtYear) : '',
+    landAreaValue: parsedArea.value,
+    landAreaUnit: parsedArea.unit,
+    landArea: apt.landArea || '',
+    tagline: apt.tagline || '',
+    description: apt.description || '',
+    address: apt.address || '',
+    address2: apt.address2 || '',
+    city: apt.city || '',
+    state: apt.state || '',
+    zip: apt.zip || '',
+    country: apt.country || '',
+    latitude:
+      apt.latitude !== null && apt.latitude !== undefined && apt.latitude !== ''
+        ? String(apt.latitude)
+        : '',
+    longitude:
+      apt.longitude !== null && apt.longitude !== undefined && apt.longitude !== ''
+        ? String(apt.longitude)
+        : '',
+    mapLink: apt.mapLink || '',
+    image: unresolveFileUrl(apt.image || ''),
+    additionalImages: Array.isArray(apt.additionalImages)
+      ? apt.additionalImages.filter(Boolean).map(unresolveFileUrl)
+      : [],
+    hasMultipleApartments,
+    apartments: apartmentsList,
+    blocks: blocksList,
+    documents: Array.isArray(apt.documents)
+      ? apt.documents.map((d) => ({
+          ...d,
+          rawFileUrl: unresolveFileUrl(d.rawFileUrl || d.fileUrl || ''),
+          fileUrl: resolveFileUrl(d.rawFileUrl || d.fileUrl || '')
+        }))
+      : [],
+    propertyManager: apt.propertyManager || '',
+    propertyManagerContact: apt.propertyManagerContact || '',
+    emergencyContact: apt.emergencyContact || ''
+  };
+}
+
+function hasAnyPropertyData(data) {
+  const stringFields = [
+    data.name,
+    data.code,
+    data.propertyType,
+    data.status,
+    data.registrationNumber,
+    data.builtYear,
+    data.landAreaValue,
+    data.landAreaUnit,
+    data.tagline,
+    data.description,
+    data.address,
+    data.address2,
+    data.city,
+    data.state,
+    data.zip,
+    data.country,
+    data.latitude,
+    data.longitude,
+    data.image,
+    data.propertyManager,
+    data.propertyManagerContact,
+    data.emergencyContact
+  ];
+  if (stringFields.some((v) => String(v || '').trim() !== '')) return true;
+  if (data.hasMultipleApartments !== null) return true;
+  if ((data.additionalImages || []).length > 0) return true;
+  if ((data.apartments || []).length > 0) return true;
+  if ((data.blocks || []).length > 0) return true;
+  if ((data.documents || []).length > 0) return true;
+  return false;
+}
+
+function TowerCreatorAndList({
+  apartmentId = null,
+  apartmentCode = null,
+  blocks,
+  onAddBlock,
+  onUpdateBlock,
+  onDeleteBlock,
+  expandedBlockIds,
+  onToggleExpand
+}) {
+  const [draftTower, setDraftTower] = useState({
+    name: '',
+    code: '',
+    floorsCount: '',
+    flatsPerFloor: '',
+    startingFlatNumber: ''
+  });
+  const [towerErr, setTowerErr] = useState('');
+
+  const scopedBlocks = useMemo(() => {
+    if (apartmentId) {
+      return blocks.filter((b) => b.apartmentId === apartmentId);
+    }
+    return blocks.filter((b) => !b.apartmentId);
+  }, [blocks, apartmentId]);
+
+  const previewFloors = useMemo(() => {
+    const fCount = Number(draftTower.floorsCount);
+    const pFloor = Number(draftTower.flatsPerFloor);
+    const startCode = draftTower.startingFlatNumber.trim();
+    if (!startCode || !fCount || fCount < 1 || !pFloor || pFloor < 1) {
+      return [];
+    }
+    return generateTowerFloors({
+      blockId: 'preview',
+      startingFlatNumber: startCode,
+      floorsCount: Math.min(fCount, 4),
+      flatsPerFloor: Math.min(pFloor, 8)
+    });
+  }, [draftTower.floorsCount, draftTower.flatsPerFloor, draftTower.startingFlatNumber]);
+
+  const handleCreateTower = () => {
+    setTowerErr('');
+    const name = draftTower.name.trim();
+    const floorsCount = parseInt(draftTower.floorsCount, 10);
+    const flatsPerFloor = parseInt(draftTower.flatsPerFloor, 10);
+    const startFlat = draftTower.startingFlatNumber.trim();
+
+    if (!name) {
+      setTowerErr('Please enter a tower or block name.');
+      return;
+    }
+    if (!floorsCount || floorsCount < 1) {
+      setTowerErr('Please enter a valid number of floors (at least 1).');
+      return;
+    }
+    if (!flatsPerFloor || flatsPerFloor < 1) {
+      setTowerErr('Please enter a valid number of flats per floor (at least 1).');
+      return;
+    }
+    if (!startFlat) {
+      setTowerErr('Please enter a starting flat number (e.g. D101 or A-101).');
+      return;
+    }
+
+    const blockId = `blk-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const code =
+      draftTower.code.trim() ||
+      `BLK-${name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase() || scopedBlocks.length + 1}`;
+    const generatedFloors = generateTowerFloors({
+      blockId,
+      startingFlatNumber: startFlat,
+      floorsCount,
+      flatsPerFloor
+    });
+    const totalFlats = generatedFloors.reduce((s, fl) => s + fl.flats.length, 0);
+
+    onAddBlock({
+      id: blockId,
+      apartmentId: apartmentId || null,
+      apartmentCode: apartmentCode || null,
+      code,
+      name,
+      wing: '',
+      floorsCount,
+      flatsPerFloor,
+      startingFlatNumber: startFlat,
+      flatsCount: totalFlats,
+      occupiedFlats: 0,
+      vacantFlats: totalFlats,
+      activeMaintenance: 0,
+      status: 'Operational',
+      floors: generatedFloors
+    });
+
+    setDraftTower({
+      name: '',
+      code: '',
+      floorsCount: '',
+      flatsPerFloor: '',
+      startingFlatNumber: ''
+    });
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      {/* Add Tower Form Box */}
+      <div
+        className="card"
+        style={{
+          padding: '1rem',
+          backgroundColor: 'var(--bg-subtle)',
+          border: '1px solid var(--border-color)'
+        }}
+      >
+        <div
+          style={{
+            fontSize: '0.8125rem',
+            fontWeight: 700,
+            color: 'var(--dark-navy)',
+            marginBottom: '0.75rem'
+          }}
+        >
+          {apartmentId ? 'Add Tower / Block to Apartment' : 'Add Tower / Block'}
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+            gap: '0.85rem'
+          }}
+        >
+          <div>
+            <label className="form-label">Tower / Block Name *</label>
+            <input
+              type="text"
+              className="form-input"
+              placeholder="Enter tower name (e.g. Tower D)"
+              value={draftTower.name}
+              onChange={(e) => setDraftTower((p) => ({ ...p, name: e.target.value }))}
+            />
+          </div>
+          <div>
+            <label className="form-label">Tower / Block Code</label>
+            <input
+              type="text"
+              className="form-input"
+              placeholder="Enter tower code (optional)"
+              value={draftTower.code}
+              onChange={(e) => setDraftTower((p) => ({ ...p, code: e.target.value }))}
+            />
+          </div>
+          <div>
+            <label className="form-label">Starting Flat Number *</label>
+            <input
+              type="text"
+              className="form-input"
+              placeholder="Enter starting flat (e.g. D101)"
+              value={draftTower.startingFlatNumber}
+              onChange={(e) =>
+                setDraftTower((p) => ({ ...p, startingFlatNumber: e.target.value }))
+              }
+            />
+          </div>
+          <div>
+            <label className="form-label">Number of Floors *</label>
+            <input
+              type="number"
+              min="1"
+              max="100"
+              className="form-input"
+              placeholder="Enter floors count"
+              value={draftTower.floorsCount}
+              onChange={(e) => setDraftTower((p) => ({ ...p, floorsCount: e.target.value }))}
+            />
+          </div>
+          <div>
+            <label className="form-label">Flats per Floor *</label>
+            <input
+              type="number"
+              min="1"
+              max="50"
+              className="form-input"
+              placeholder="Enter flats per floor"
+              value={draftTower.flatsPerFloor}
+              onChange={(e) => setDraftTower((p) => ({ ...p, flatsPerFloor: e.target.value }))}
+            />
+          </div>
+          <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ width: '100%' }}
+              onClick={handleCreateTower}
+            >
+              <Plus size={15} />
+              Generate &amp; Add Tower
+            </button>
+          </div>
+        </div>
+
+        {towerErr && (
+          <div
+            style={{
+              marginTop: '0.625rem',
+              fontSize: '0.75rem',
+              color: 'var(--error)',
+              fontWeight: 600
+            }}
+          >
+            {towerErr}
+          </div>
+        )}
+
+        {/* Live Automatic Flat Number Preview */}
+        {previewFloors.length > 0 && (
+          <div
+            style={{
+              marginTop: '0.875rem',
+              padding: '0.75rem',
+              borderRadius: 'var(--radius-md)',
+              backgroundColor: 'var(--bg-card)',
+              border: '1px dashed var(--primary-blue-border)'
+            }}
+          >
+            <div
+              style={{
+                fontSize: '0.75rem',
+                fontWeight: 700,
+                color: 'var(--primary-blue)',
+                marginBottom: '0.5rem'
+              }}
+            >
+              Live Flat Numbering Preview (showing up to 4 floors):
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+              {previewFloors.map((fl) => (
+                <div
+                  key={fl.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    flexWrap: 'wrap',
+                    fontSize: '0.75rem'
+                  }}
+                >
+                  <span style={{ fontWeight: 600, minWidth: '60px', color: 'var(--dark-navy)' }}>
+                    Floor {fl.floorNumber}:
+                  </span>
+                  {fl.flats.map((f) => (
+                    <span key={f.id} className="badge badge-blue">
+                      {f.number}
+                    </span>
+                  ))}
+                  {Number(draftTower.flatsPerFloor) > 8 && (
+                    <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                      +{Number(draftTower.flatsPerFloor) - 8} more
+                    </span>
+                  )}
+                </div>
+              ))}
+              {Number(draftTower.floorsCount) > 4 && (
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                  ... and {Number(draftTower.floorsCount) - 4} more floors
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Added Towers List */}
+      {scopedBlocks.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          {scopedBlocks.map((blk) => {
+            const duplicates = findDuplicateFlatNumbers(blk.floors || []);
+            const isExpanded = expandedBlockIds.has(blk.id);
+            const totalFlats = (blk.floors || []).reduce(
+              (sum, fl) => sum + (fl.flats?.length || 0),
+              0
+            );
+
+            return (
+              <div
+                key={blk.id}
+                className="card"
+                style={{
+                  padding: '0.875rem 1rem',
+                  border:
+                    duplicates.size > 0
+                      ? '1.5px solid var(--error)'
+                      : '1px solid var(--border-color)'
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.75rem',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0 }}>
+                    <Building size={16} style={{ color: 'var(--primary-blue)', flexShrink: 0 }} />
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: '0.875rem', color: 'var(--dark-navy)' }}>
+                        {blk.name} <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>({blk.code})</span>
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                        {(blk.floors || []).length} Floors • {totalFlats} Flats
+                      </div>
+                    </div>
+                    {duplicates.size > 0 && (
+                      <span className="badge badge-red">
+                        Duplicate flat number(s): {[...duplicates].join(', ')}
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => onToggleExpand(blk.id)}
+                    >
+                      {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                      {isExpanded ? 'Hide Floors & Flats' : 'Edit Tower / Flats'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon-sm"
+                      onClick={() => onDeleteBlock(blk.id)}
+                      title="Remove Tower"
+                      style={{ color: 'var(--error)' }}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                </div>
+
+                {isExpanded && (
+                  <div
+                    style={{
+                      marginTop: '0.875rem',
+                      paddingTop: '0.875rem',
+                      borderTop: '1px solid var(--border-color)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.875rem'
+                    }}
+                  >
+                    {/* Inline Tower Metadata & Regenerator */}
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+                        gap: '0.75rem'
+                      }}
+                    >
+                      <div>
+                        <label className="form-label">Tower Name</label>
+                        <input
+                          type="text"
+                          className="form-input"
+                          value={blk.name || ''}
+                          onChange={(e) => onUpdateBlock(blk.id, { name: e.target.value })}
+                        />
+                      </div>
+                      <div>
+                        <label className="form-label">Tower Code</label>
+                        <input
+                          type="text"
+                          className="form-input"
+                          value={blk.code || ''}
+                          onChange={(e) => onUpdateBlock(blk.id, { code: e.target.value })}
+                        />
+                      </div>
+                      <div>
+                        <label className="form-label">Floors Count</label>
+                        <input
+                          type="number"
+                          min="1"
+                          max="100"
+                          className="form-input"
+                          value={blk.floorsCount ?? blk.floors?.length ?? ''}
+                          onChange={(e) =>
+                            onUpdateBlock(blk.id, { floorsCount: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label className="form-label">Flats per Floor</label>
+                        <input
+                          type="number"
+                          min="1"
+                          max="50"
+                          className="form-input"
+                          value={blk.flatsPerFloor ?? blk.floors?.[0]?.flats?.length ?? ''}
+                          onChange={(e) =>
+                            onUpdateBlock(blk.id, { flatsPerFloor: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label className="form-label">Starting Flat</label>
+                        <input
+                          type="text"
+                          className="form-input"
+                          placeholder="e.g. D101"
+                          value={blk.startingFlatNumber || ''}
+                          onChange={(e) =>
+                            onUpdateBlock(blk.id, { startingFlatNumber: e.target.value })
+                          }
+                        />
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ width: '100%' }}
+                          onClick={() => {
+                            const fCount = blk.floorsCount || blk.floors?.length || 1;
+                            const pFloor =
+                              blk.flatsPerFloor || blk.floors?.[0]?.flats?.length || 1;
+                            const regenerated = generateTowerFloors({
+                              blockId: blk.id,
+                              startingFlatNumber: blk.startingFlatNumber || '101',
+                              floorsCount: fCount,
+                              flatsPerFloor: pFloor
+                            });
+                            onUpdateBlock(blk.id, {
+                              floors: regenerated,
+                              floorsCount: regenerated.length,
+                              flatsCount: regenerated.reduce(
+                                (s, fl) => s + fl.flats.length,
+                                0
+                              ),
+                              vacantFlats: regenerated.reduce(
+                                (s, fl) => s + fl.flats.length,
+                                0
+                              )
+                            });
+                          }}
+                        >
+                          <RefreshCw size={13} />
+                          Regenerate Flats
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Floors & Editable Flats Grid */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
+                      {(blk.floors || []).map((floor, flIdx) => (
+                        <div
+                          key={floor.id || flIdx}
+                          style={{
+                            padding: '0.625rem',
+                            borderRadius: 'var(--radius-sm)',
+                            backgroundColor: 'var(--bg-subtle)',
+                            border: '1px solid var(--border-color)'
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontSize: '0.75rem',
+                              fontWeight: 700,
+                              color: 'var(--dark-navy)',
+                              marginBottom: '0.4rem'
+                            }}
+                          >
+                            Floor {floor.floorNumber} ({floor.flats?.length || 0} Flats)
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                            {(floor.flats || []).map((flat, flatIdx) => {
+                              const flatNorm = String(flat.number || '').trim().toUpperCase();
+                              const isDup = !flatNorm || duplicates.has(flatNorm);
+                              return (
+                                <input
+                                  key={flat.id || flatIdx}
+                                  type="text"
+                                  className="form-input"
+                                  value={flat.number}
+                                  onChange={(e) => {
+                                    const nextVal = e.target.value;
+                                    const nextFloors = (blk.floors || []).map((fl, fI) => {
+                                      if (fI !== flIdx) return fl;
+                                      return {
+                                        ...fl,
+                                        flats: (fl.flats || []).map((u, uI) =>
+                                          uI === flatIdx ? { ...u, number: nextVal } : u
+                                        )
+                                      };
+                                    });
+                                    onUpdateBlock(blk.id, { floors: nextFloors });
+                                  }}
+                                  style={{
+                                    width: '86px',
+                                    padding: '0.3rem 0.5rem',
+                                    fontSize: '0.75rem',
+                                    fontWeight: 600,
+                                    borderColor: isDup ? 'var(--error)' : undefined,
+                                    backgroundColor: isDup ? 'var(--error-bg)' : 'var(--bg-card)'
+                                  }}
+                                  aria-label={`Floor ${floor.floorNumber} flat ${flatIdx + 1}`}
+                                />
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function PropertyFormModal() {
   const {
@@ -32,960 +733,1452 @@ export default function PropertyFormModal() {
     propertyDocumentCategories: ctxPropertyDocCategories
   } = useApp();
 
-  const availablePropertyTypes = ctxPropertyTypes || PROPERTY_TYPES;
-  const availablePropertyStatuses = ctxPropertyStatuses || PROPERTY_STATUSES;
-  const availableDocCategories = ctxPropertyDocCategories || PROPERTY_DOCUMENT_CATEGORIES;
+  const availablePropertyTypes = useMemo(() => {
+    const src =
+      Array.isArray(ctxPropertyTypes) && ctxPropertyTypes.length > 0
+        ? ctxPropertyTypes
+        : PROPERTY_TYPES;
+    const cleaned = src.filter(
+      (t) => !['other', 'others', 'villa'].includes(String(t || '').trim().toLowerCase())
+    );
+    if (!cleaned.some((t) => t.toLowerCase() === 'villas')) {
+      cleaned.push('Villas');
+    }
+    return cleaned;
+  }, [ctxPropertyTypes]);
+
+  const availablePropertyStatuses =
+    Array.isArray(ctxPropertyStatuses) && ctxPropertyStatuses.length > 0
+      ? ctxPropertyStatuses
+      : PROPERTY_STATUSES;
+
+  const availableDocCategories =
+    Array.isArray(ctxPropertyDocCategories) && ctxPropertyDocCategories.length > 0
+      ? ctxPropertyDocCategories
+      : PROPERTY_DOCUMENT_CATEGORIES;
 
   const { isOpen, mode, propertyId } = propertyFormModal;
+  const isEditMode = mode === 'edit';
 
-  const [activeTab, setActiveTab] = useState('basic'); // 'basic' | 'location' | 'images' | 'structure' | 'documents' | 'management'
+  const [stepIndex, setStepIndex] = useState(0);
+  const [formData, setFormData] = useState(createEmptyPropertyForm);
+  const [formError, setFormError] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [isUploadingImages, setIsUploadingImages] = useState(false);
+  const [isUploadingDocs, setIsUploadingDocs] = useState(false);
+  const [docUploadCategory, setDocUploadCategory] = useState('');
+  const [showDraftConfirm, setShowDraftConfirm] = useState(false);
 
-  const [formData, setFormData] = useState({
-    name: '',
-    code: '',
-    propertyType: 'Residential Apartment',
-    status: 'Active - Optimal',
-    registrationNumber: '',
-    builtYear: 2024,
-    landArea: '14.5 Acres',
-    description: '',
-    address: '',
-    address2: '',
-    city: 'Hyderabad',
-    state: 'Telangana',
-    zip: '500032',
-    country: 'India',
-    latitude: 17.4401,
-    longitude: 78.3489,
-    mapLink: '',
-    image: '/Images/bee-community-master.jpg',
-    additionalImages: [],
-    propertyManager: 'Col. Sanjeev Varma',
-    propertyManagerContact: '+91 9844829901',
-    rwaStatus: 'Active',
-    emergencyContact: '+91 9811191121',
-    internalNotes: '',
-    blocks: [],
-    documents: []
-  });
+  const [newApartment, setNewApartment] = useState({ name: '', code: '', description: '' });
+  const [expandedBlockIds, setExpandedBlockIds] = useState(() => new Set());
 
-  // State for block builder inside structure section
-  const [newBlockDef, setNewBlockDef] = useState({
-    name: '',
-    floorsCount: 6,
-    flatsPerFloor: 4
-  });
-
-  // State for document builder inside document section
-  const [newDocDef, setNewDocDef] = useState({
-    name: '',
-    category: 'Master Plan',
-    fileName: '',
-    description: ''
-  });
+  const initialSnapshotRef = useRef('');
+  const hasUserEditedRef = useRef(false);
+  const hydratedKeyRef = useRef('');
+  const originalStatusRef = useRef('');
 
   useEffect(() => {
-    if (isOpen) {
-      if (mode === 'edit' && propertyId) {
-        const apt = apartments.find((a) => a.id === propertyId);
-        if (apt) {
-          setFormData({
-            name: apt.name || '',
-            code: apt.code || '',
-            propertyType: apt.propertyType || 'Residential Apartment',
-            status: apt.status || 'Active - Optimal',
-            registrationNumber: apt.registrationNumber || '',
-            builtYear: apt.builtYear || 2024,
-            landArea: apt.landArea || '',
-            description: apt.description || '',
-            address: apt.address || '',
-            address2: apt.address2 || '',
-            city: apt.city || 'Hyderabad',
-            state: apt.state || 'Telangana',
-            zip: apt.zip || '',
-            country: apt.country || 'India',
-            latitude: apt.latitude || (apt.coordinates ? apt.coordinates.lat : 17.4401),
-            longitude: apt.longitude || (apt.coordinates ? apt.coordinates.lng : 78.3489),
-            mapLink: apt.mapLink || '',
-            image: apt.image || '/Images/bee-community-master.jpg',
-            additionalImages: apt.additionalImages ? [...apt.additionalImages] : [],
-            propertyManager: apt.propertyManager || '',
-            propertyManagerContact: apt.propertyManagerContact || '',
-            rwaStatus: apt.rwaStatus || 'Not Registered',
-            emergencyContact: apt.emergencyContact || '',
-            internalNotes: apt.internalNotes || '',
-            blocks: apt.blocks ? JSON.parse(JSON.stringify(apt.blocks)) : [],
-            documents: apt.documents ? JSON.parse(JSON.stringify(apt.documents)) : []
-          });
-        }
-      } else {
-        // Create mode initial state with 2 default blocks
-        const initialCode = `BR-${Math.floor(100 + Math.random() * 900)}`;
-        setFormData({
-          name: '',
-          code: initialCode,
-          propertyType: 'Residential Apartment',
-          status: 'Active - Optimal',
-          registrationNumber: `REG-${initialCode}-2026`,
-          builtYear: new Date().getFullYear(),
-          landArea: '12.5 Acres',
-          description: 'Modern residential community with lifestyle amenities and automated facility infrastructure.',
-          address: '',
-          address2: '',
-          city: 'Hyderabad',
-          state: 'Telangana',
-          zip: '500032',
-          country: 'India',
-          latitude: 17.4401,
-          longitude: 78.3489,
-          mapLink: '',
-          image: '/Images/bee-community-master.jpg',
-          additionalImages: ['/Images/ApartmentImage.jpeg'],
-          propertyManager: 'Col. Sanjeev Varma',
-          propertyManagerContact: '+91 9844829901',
-          rwaStatus: 'Active',
-          emergencyContact: '+91 9811191121',
-          internalNotes: 'Initial onboarding registration.',
-          blocks: [
-            {
-              id: `blk-${Date.now()}-1`,
-              code: 'Block-A',
-              name: 'Tower A (Amber Wing)',
-              floorsCount: 4,
-              flatsCount: 16,
-              occupiedFlats: 12,
-              vacantFlats: 4,
-              activeMaintenance: 0,
-              status: 'Operational',
-              floors: generateFloors(`blk-${Date.now()}-1`, 4, 4)
-            },
-            {
-              id: `blk-${Date.now()}-2`,
-              code: 'Block-B',
-              name: 'Tower B (Emerald Pavilion)',
-              floorsCount: 6, // Supports different floor counts as required by PRD!
-              flatsCount: 24,
-              occupiedFlats: 18,
-              vacantFlats: 6,
-              activeMaintenance: 0,
-              status: 'Operational',
-              floors: generateFloors(`blk-${Date.now()}-2`, 6, 4)
-            }
-          ],
-          documents: [
-            {
-              id: `doc-${Date.now()}-1`,
-              name: 'Approved Master Site Layout Plan',
-              category: 'Master Plan',
-              fileName: 'approved_master_layout.pdf',
-              fileType: 'application/pdf',
-              fileSize: '3.8 MB',
-              uploadDate: new Date().toISOString().split('T')[0],
-              description: 'Urban planning board approved master site demarcations and zoning.'
-            },
-            {
-              id: `doc-${Date.now()}-2`,
-              name: 'Architectural Structural Blueprints',
-              category: 'Floor Plans',
-              fileName: 'tower_architectural_plans.pdf',
-              fileType: 'application/pdf',
-              fileSize: '7.5 MB',
-              uploadDate: new Date().toISOString().split('T')[0],
-              description: 'Structural engineering blueprint for residential towers.'
-            }
-          ]
-        });
-      }
-      setActiveTab('basic');
-    }
-  }, [isOpen, mode, propertyId, apartments]);
-
-  function generateFloors(blockId, floorsCount, flatsPerFloor) {
-    const floors = [];
-    for (let f = 1; f <= floorsCount; f++) {
-      const floorId = `${blockId}-F${f}`;
-      const flats = [];
-      for (let fl = 1; fl <= flatsPerFloor; fl++) {
-        const num = `${f}${fl < 10 ? '0' : ''}${fl}`;
-        flats.push({
-          number: num,
-          status: 'Vacant',
-          residentType: null,
-          residentName: null,
-          phone: null,
-          email: null,
-          activeMaintenance: 0
-        });
-      }
-      floors.push({
-        id: floorId,
-        floorNumber: f,
-        name: `Floor ${f}`,
-        totalFlats: flatsPerFloor,
-        occupiedFlats: 0,
-        vacantFlats: flatsPerFloor,
-        activeMaintenance: 0,
-        flats
-      });
-    }
-    return floors;
-  }
-
-  if (!isOpen) return null;
-
-  const handleAddBlockToStructure = (e) => {
-    e.preventDefault();
-    if (!newBlockDef.name.trim()) return;
-
-    const blockId = `blk-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-    const floorsCount = Number(newBlockDef.floorsCount) || 4;
-    const flatsPerFloor = Number(newBlockDef.flatsPerFloor) || 4;
-
-    const newBlock = {
-      id: blockId,
-      code: `Block-${newBlockDef.name.split(' ')[0]}`,
-      name: newBlockDef.name,
-      floorsCount,
-      flatsCount: floorsCount * flatsPerFloor,
-      occupiedFlats: 0,
-      vacantFlats: floorsCount * flatsPerFloor,
-      activeMaintenance: 0,
-      status: 'Operational',
-      floors: generateFloors(blockId, floorsCount, flatsPerFloor)
-    };
-
-    setFormData({
-      ...formData,
-      blocks: [...formData.blocks, newBlock]
-    });
-
-    setNewBlockDef({ name: '', floorsCount: 4, flatsPerFloor: 4 });
-  };
-
-  const handleRemoveBlock = (blockId) => {
-    setFormData({
-      ...formData,
-      blocks: formData.blocks.filter((b) => b.id !== blockId)
-    });
-  };
-
-  const handleAddDocument = (e) => {
-    e.preventDefault();
-    if (!newDocDef.name.trim()) return;
-
-    const newDoc = {
-      id: `doc-${Date.now()}`,
-      name: newDocDef.name,
-      category: newDocDef.category,
-      fileName: newDocDef.fileName || `${newDocDef.name.toLowerCase().replace(/\s+/g, '_')}.pdf`,
-      fileType: 'application/pdf',
-      fileSize: '2.5 MB',
-      uploadDate: new Date().toISOString().split('T')[0],
-      description: newDocDef.description || 'Verified property document.'
-    };
-
-    setFormData({
-      ...formData,
-      documents: [...formData.documents, newDoc]
-    });
-
-    setNewDocDef({ name: '', category: 'Master Plan', fileName: '', description: '' });
-  };
-
-  const handleRemoveDocument = (docId) => {
-    setFormData({
-      ...formData,
-      documents: formData.documents.filter((d) => d.id !== docId)
-    });
-  };
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    if (!formData.name.trim()) {
-      setActiveTab('basic');
+    if (!isOpen) {
+      hydratedKeyRef.current = '';
+      hasUserEditedRef.current = false;
+      setShowDraftConfirm(false);
+      setFormError('');
       return;
     }
 
-    if (mode === 'edit' && propertyId) {
-      updateProperty(propertyId, formData);
-    } else {
-      addProperty(formData);
+    if (isEditMode && propertyId) {
+      const apt = apartments.find((a) => a.id === propertyId);
+      if (apt) {
+        const key = `${apt.id}|${apt.apartments?.length || 0}|${apt.blocks?.length || 0}|${apt.additionalImages?.length || 0}|${apt.documents?.length || 0}|${apt.description || ''}|${apt.latitude ?? ''}|${apt.longitude ?? ''}`;
+        if (!hasUserEditedRef.current && hydratedKeyRef.current !== key) {
+          const hydrated = hydrateFormFromProperty(apt);
+          setFormData(hydrated);
+          initialSnapshotRef.current = JSON.stringify(hydrated);
+          originalStatusRef.current = apt.status || '';
+          hydratedKeyRef.current = key;
+          setStepIndex(0);
+        }
+      }
+    } else if (hydratedKeyRef.current !== 'create-init') {
+      const empty = createEmptyPropertyForm();
+      setFormData(empty);
+      initialSnapshotRef.current = JSON.stringify(empty);
+      originalStatusRef.current = '';
+      hydratedKeyRef.current = 'create-init';
+      hasUserEditedRef.current = false;
+      setStepIndex(0);
+      setNewApartment({ name: '', code: '', description: '' });
+      setDocUploadCategory('');
+      setExpandedBlockIds(new Set());
     }
+  }, [isOpen, isEditMode, propertyId, apartments]);
 
+  const updateForm = (updater) => {
+    hasUserEditedRef.current = true;
+    setFormError('');
+    setFormData((prev) => (typeof updater === 'function' ? updater(prev) : { ...prev, ...updater }));
+  };
+
+  const closeImmediately = () => {
+    setShowDraftConfirm(false);
+    setFormError('');
     setPropertyFormModal({ isOpen: false, mode: 'create', propertyId: null });
   };
 
-  const tabs = [
-    { id: 'basic', label: '1. Basic Info', icon: Building2 },
-    { id: 'location', label: '2. Location', icon: MapPin },
-    { id: 'images', label: '3. Images', icon: Image },
-    { id: 'structure', label: '4. Structure (Towers)', icon: Layers },
-    { id: 'documents', label: '5. Documents', icon: FileText },
-    { id: 'management', label: '6. Management & RWA', icon: Shield }
-  ];
+  const handleRequestClose = () => {
+    if (isSaving || showDraftConfirm) return;
+    if (isEditMode) {
+      const changed = JSON.stringify(formData) !== initialSnapshotRef.current;
+      if (!changed) {
+        closeImmediately();
+        return;
+      }
+      setShowDraftConfirm(true);
+      return;
+    }
+
+    if (!hasAnyPropertyData(formData)) {
+      closeImmediately();
+    } else {
+      setShowDraftConfirm(true);
+    }
+  };
+
+  const handleSaveDraft = async () => {
+    setIsSaving(true);
+    setFormError('');
+    try {
+      const draftPayload = {
+        ...formData,
+        status: 'Draft'
+      };
+      let ok = false;
+      if (isEditMode && propertyId) {
+        ok = await updateProperty(propertyId, draftPayload);
+      } else {
+        const createdId = await addProperty(draftPayload);
+        ok = Boolean(createdId);
+      }
+      if (ok) {
+        closeImmediately();
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const validateForSubmit = () => {
+    if (!formData.name.trim()) {
+      return { step: 0, msg: 'Please enter the Property Name.' };
+    }
+    if (!formData.code.trim()) {
+      return { step: 0, msg: 'Please enter the Property Code.' };
+    }
+    if (!formData.propertyType) {
+      return { step: 0, msg: 'Please select a Property Type.' };
+    }
+    if (!formData.status || formData.status === 'Draft') {
+      return { step: 0, msg: 'Please select an active Property Status before submitting.' };
+    }
+    if (formData.landAreaValue !== '' && !formData.landAreaUnit) {
+      return { step: 0, msg: 'Please select a unit for Total Land Area.' };
+    }
+
+    if (!formData.address.trim()) {
+      return { step: 1, msg: 'Please enter the Property Address.' };
+    }
+    if (!formData.city.trim()) {
+      return { step: 1, msg: 'Please enter the City.' };
+    }
+    if (!formData.state.trim()) {
+      return { step: 1, msg: 'Please enter the State.' };
+    }
+    if (!formData.zip.trim()) {
+      return { step: 1, msg: 'Please enter the Postal Code.' };
+    }
+    if (!formData.country.trim()) {
+      return { step: 1, msg: 'Please enter the Country.' };
+    }
+
+    for (const blk of formData.blocks || []) {
+      const dups = findDuplicateFlatNumbers(blk.floors || []);
+      if (dups.size > 0) {
+        return {
+          step: 3,
+          msg: `Tower "${blk.name}" contains duplicate flat number(s): ${[...dups].join(', ')}. Please resolve before submitting.`
+        };
+      }
+    }
+    if (formData.hasMultipleApartments) {
+      const unnamed = (formData.apartments || []).find((a) => !a.name.trim());
+      if (unnamed) {
+        return { step: 3, msg: 'Every apartment / community must have a name.' };
+      }
+    }
+    return null;
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    const validationErr = validateForSubmit();
+    if (validationErr) {
+      setStepIndex(validationErr.step);
+      setFormError(validationErr.msg);
+      return;
+    }
+
+    setIsSaving(true);
+    setFormError('');
+    try {
+      let ok = false;
+      if (isEditMode && propertyId) {
+        ok = await updateProperty(propertyId, formData);
+      } else {
+        const createdId = await addProperty(formData);
+        ok = Boolean(createdId);
+      }
+      if (ok) {
+        closeImmediately();
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const allUploadedImages = useMemo(() => {
+    const combined = [formData.image, ...(formData.additionalImages || [])].filter(Boolean);
+    return Array.from(new Set(combined));
+  }, [formData.image, formData.additionalImages]);
+
+  const handleMultipleImagesUpload = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    setIsUploadingImages(true);
+    setFormError('');
+    try {
+      const uploadedUrls = [];
+      for (const file of files) {
+        const res = await adminApi.uploadFile(file);
+        if (res?.url) {
+          uploadedUrls.push(unresolveFileUrl(res.url));
+        }
+      }
+      if (uploadedUrls.length > 0) {
+        updateForm((prev) => {
+          const existing = [prev.image, ...(prev.additionalImages || [])].filter(Boolean);
+          const merged = Array.from(new Set([...existing, ...uploadedUrls]));
+          const cover = prev.image || merged[0] || '';
+          const extras = merged.filter((u) => u !== cover);
+          return { ...prev, image: cover, additionalImages: extras };
+        });
+      }
+    } catch (err) {
+      setFormError(err.message || 'Image upload failed. Please try again.');
+    } finally {
+      setIsUploadingImages(false);
+    }
+  };
+
+  const handleRemoveImage = (urlToRemove) => {
+    updateForm((prev) => {
+      const remaining = [prev.image, ...(prev.additionalImages || [])]
+        .filter(Boolean)
+        .filter((u) => u !== urlToRemove);
+      const nextCover = prev.image === urlToRemove ? remaining[0] || '' : prev.image;
+      const nextExtras = remaining.filter((u) => u !== nextCover);
+      return { ...prev, image: nextCover, additionalImages: nextExtras };
+    });
+  };
+
+  const handleSetCoverImage = (coverUrl) => {
+    updateForm((prev) => {
+      const all = Array.from(new Set([prev.image, ...(prev.additionalImages || [])].filter(Boolean)));
+      return {
+        ...prev,
+        image: coverUrl,
+        additionalImages: all.filter((u) => u !== coverUrl)
+      };
+    });
+  };
+
+  const handleMultipleDocumentsUpload = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    setIsUploadingDocs(true);
+    setFormError('');
+    try {
+      const uploadedDocs = [];
+      for (const file of files) {
+        const res = await adminApi.uploadFile(file);
+        if (res?.url) {
+          const rawUrl = unresolveFileUrl(res.url);
+          uploadedDocs.push({
+            id: `doc-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+            name: res.fileName || file.name,
+            fileName: res.fileName || file.name,
+            category: docUploadCategory || availableDocCategories[0] || 'Master Plan',
+            rawFileUrl: rawUrl,
+            fileUrl: resolveFileUrl(rawUrl),
+            fileType: res.fileType || file.type || 'Document',
+            fileSize: res.fileSizeFormatted || `${Math.max(1, Math.round(file.size / 1024))} KB`,
+            fileSizeBytes: res.fileSizeBytes || file.size || 0,
+            description: '',
+            uploadDate: new Date().toISOString().split('T')[0]
+          });
+        }
+      }
+      if (uploadedDocs.length > 0) {
+        updateForm((prev) => ({
+          ...prev,
+          documents: [...(prev.documents || []), ...uploadedDocs]
+        }));
+      }
+    } catch (err) {
+      setFormError(err.message || 'Document upload failed. Please try again.');
+    } finally {
+      setIsUploadingDocs(false);
+    }
+  };
+
+  const handleAddApartment = () => {
+    const name = newApartment.name.trim();
+    if (!name) {
+      setFormError('Please enter the apartment / community name.');
+      return;
+    }
+    const code =
+      newApartment.code.trim() ||
+      `APT-${name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 5).toUpperCase() || formData.apartments.length + 1}`;
+    const apObj = {
+      id: `apt-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      code,
+      name,
+      description: newApartment.description.trim()
+    };
+    updateForm((prev) => ({
+      ...prev,
+      apartments: [...(prev.apartments || []), apObj]
+    }));
+    setNewApartment({ name: '', code: '', description: '' });
+  };
+
+  const handleRemoveApartment = (apId) => {
+    updateForm((prev) => ({
+      ...prev,
+      apartments: (prev.apartments || []).filter((a) => a.id !== apId),
+      blocks: (prev.blocks || []).filter((b) => b.apartmentId !== apId)
+    }));
+  };
+
+  const handleToggleMultipleApartments = (val) => {
+    updateForm((prev) => {
+      if (val === false) {
+        return {
+          ...prev,
+          hasMultipleApartments: false,
+          blocks: (prev.blocks || []).map((b) => ({
+            ...b,
+            apartmentId: null,
+            apartmentCode: null
+          }))
+        };
+      }
+      return {
+        ...prev,
+        hasMultipleApartments: true
+      };
+    });
+  };
+
+  const currentStep = STEPS[stepIndex] || STEPS[0];
+  const isFinalStep = stepIndex === STEPS.length - 1;
+  const submitLabel = isSaving
+    ? 'Saving...'
+    : isEditMode && originalStatusRef.current !== 'Draft'
+    ? 'Update Property'
+    : 'Submit Property';
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={() => setPropertyFormModal({ isOpen: false, mode: 'create', propertyId: null })}
-      title={mode === 'edit' ? `Edit Property — ${formData.name}` : 'Register New Property'}
-      size="xl"
-    >
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
-        {/* Step Navigation Tabs */}
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'row',
-            alignItems: 'center',
-            borderBottom: '1px solid var(--border-color)',
-            backgroundColor: 'var(--bg-subtle)',
-            overflowX: 'auto',
-            padding: '0.35rem 0.75rem',
-            gap: '0.35rem',
-            flexShrink: 0
-          }}
+    <>
+      <Modal
+        isOpen={isOpen}
+        onClose={handleRequestClose}
+        title={isEditMode ? 'Edit Property' : 'Add Property'}
+        size="xl"
+      >
+        <form
+          onSubmit={handleSubmit}
+          style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}
         >
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                className={`btn btn-sm ${isActive ? 'btn-primary' : 'btn-ghost'}`}
-                onClick={() => setActiveTab(tab.id)}
-                style={{
-                  borderRadius: 'var(--radius-sm)',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  whiteSpace: 'nowrap',
-                  padding: '0.4rem 0.75rem',
-                  flexShrink: 0
-                }}
-              >
-                <Icon size={14} />
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Modal Scrollable Body */}
-        <div className="modal-body" style={{ flex: 1, overflowY: 'auto', padding: '1.5rem 1.5rem 2.5rem 1.5rem' }}>
-          {/* SECTION 1: BASIC PROPERTY INFORMATION */}
-          {activeTab === 'basic' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              <div>
-                <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
-                  Section 1: Basic Property Information
-                </h3>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
-                <div>
-                  <label className="form-label">Apartment / Community Name <span style={{ color: 'var(--error)' }}>*</span></label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. Sapphire Horizon Residences"
-                    value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Property Code (Auto-generated)</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={formData.code}
-                    onChange={(e) => setFormData({ ...formData, code: e.target.value })}
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Property Type</label>
-                  <select
-                    className="form-select"
-                    value={formData.propertyType}
-                    onChange={(e) => setFormData({ ...formData, propertyType: e.target.value })}
-                  >
-                    {availablePropertyTypes.map((t) => (
-                      <option key={t} value={t}>{t}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="form-label">Property Operational Status</label>
-                  <select
-                    className="form-select"
-                    value={formData.status}
-                    onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                  >
-                    {availablePropertyStatuses.map((s) => (
-                      <option key={s} value={s}>{s}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="form-label">Municipal Registration Number</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. REG-BRH-2024-89"
-                    value={formData.registrationNumber}
-                    onChange={(e) => setFormData({ ...formData, registrationNumber: e.target.value })}
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Year of Construction</label>
-                  <input
-                    type="number"
-                    className="form-input"
-                    value={formData.builtYear}
-                    onChange={(e) => setFormData({ ...formData, builtYear: e.target.value })}
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Total Land Area</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="e.g. 18.5 Acres"
-                    value={formData.landArea}
-                    onChange={(e) => setFormData({ ...formData, landArea: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="form-label">Property Description</label>
-                <textarea
-                  className="form-input"
-                  rows="3"
-                  placeholder="Overview of the complex, architectural design, facilities, and perimeter security..."
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* SECTION 2: LOCATION DETAILS */}
-          {activeTab === 'location' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              <div>
-                <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
-                  Section 2: Location Details
-                </h3>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
-                <div style={{ gridColumn: '1 / -1' }}>
-                  <label className="form-label">Address Line 1 <span style={{ color: 'var(--error)' }}>*</span></label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="Street address, building number, landmark"
-                    value={formData.address}
-                    onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                    required
-                  />
-                </div>
-
-                <div style={{ gridColumn: '1 / -1' }}>
-                  <label className="form-label">Address Line 2 (Optional)</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="Sector, suite, arterial connection"
-                    value={formData.address2}
-                    onChange={(e) => setFormData({ ...formData, address2: e.target.value })}
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">City</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={formData.city}
-                    onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">State / Province</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={formData.state}
-                    onChange={(e) => setFormData({ ...formData, state: e.target.value })}
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">PIN / Postal Code</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={formData.zip}
-                    onChange={(e) => setFormData({ ...formData, zip: e.target.value })}
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Country</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={formData.country}
-                    onChange={(e) => setFormData({ ...formData, country: e.target.value })}
-                  />
-                </div>
-
-                <div style={{ gridColumn: '1 / -1', marginTop: '0.5rem' }}>
-                  <label className="form-label" style={{ marginBottom: '0.5rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
-                    Interactive Property Location & Map Coordinates
-                  </label>
-                  <InteractiveLocationPicker
-                    latitude={formData.latitude}
-                    longitude={formData.longitude}
-                    onLocationSelect={(loc) => {
-                      setFormData((prev) => ({
-                        ...prev,
-                        ...(loc.address ? { address: loc.address } : {}),
-                        ...(loc.city ? { city: loc.city } : {}),
-                        ...(loc.state ? { state: loc.state } : {}),
-                        ...(loc.zip ? { zip: loc.zip } : {}),
-                        ...(loc.country ? { country: loc.country } : {}),
-                        latitude: loc.latitude,
-                        longitude: loc.longitude,
-                        mapLink: loc.mapLink || prev.mapLink
-                      }));
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* SECTION 3: PROPERTY IMAGES */}
-          {activeTab === 'images' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              <div>
-                <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
-                  Section 3: Property Images
-                </h3>
-              </div>
-
-              <div>
-                <label className="form-label">Primary Apartment Image URL / Asset</label>
-                <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.5rem' }}>
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={formData.image}
-                    onChange={(e) => setFormData({ ...formData, image: e.target.value })}
-                    style={{ flex: 1 }}
-                  />
-                </div>
-
-                {/* Image Presets Selector */}
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
-                  {[
-                    '/Images/bee-community-master.jpg',
-                    '/Images/honeycomb-towers.jpg',
-                    '/Images/amber-grove.jpg',
-                    '/Images/nectar-bay.jpg',
-                    '/Images/ApartmentImage.jpeg'
-                  ].map((presetImg, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      className={`btn btn-sm ${formData.image === presetImg ? 'btn-primary' : 'btn-secondary'}`}
-                      onClick={() => setFormData({ ...formData, image: presetImg })}
-                      style={{ fontSize: '0.75rem' }}
-                    >
-                      Image {idx + 1}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Image Preview Box */}
-                <div
+          {/* Step Indicator Header matching Add Agency wizard */}
+          <div
+            style={{
+              display: 'flex',
+              borderBottom: '1px solid var(--border-color)',
+              backgroundColor: 'var(--bg-subtle)',
+              overflowX: 'auto',
+              padding: '0.35rem 0.75rem',
+              gap: '0.35rem',
+              flexShrink: 0
+            }}
+          >
+            {STEPS.map((st, idx) => {
+              const Icon = st.icon;
+              const isActive = idx === stepIndex;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  className={`btn btn-sm ${isActive ? 'btn-primary' : 'btn-ghost'}`}
+                  onClick={() => {
+                    setFormError('');
+                    setStepIndex(idx);
+                  }}
                   style={{
-                    height: '200px',
-                    borderRadius: 'var(--radius-md)',
-                    overflow: 'hidden',
-                    border: '1px solid var(--border-color)',
-                    position: 'relative'
+                    borderRadius: 'var(--radius-sm)',
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    whiteSpace: 'nowrap',
+                    padding: '0.4rem 0.75rem',
+                    flexShrink: 0
                   }}
                 >
-                  <img
-                    src={formData.image}
-                    alt="Preview"
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                  />
-                  <div
-                    style={{
-                      position: 'absolute',
-                      bottom: '0.5rem',
-                      left: '0.5rem',
-                      backgroundColor: 'rgba(15, 23, 42, 0.8)',
-                      color: '#FFFFFF',
-                      fontSize: '0.75rem',
-                      padding: '0.2rem 0.6rem',
-                      borderRadius: 'var(--radius-sm)'
-                    }}
-                  >
-                    Primary Hero Image Preview
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
+                  <Icon size={14} />
+                  {st.label}
+                </button>
+              );
+            })}
+          </div>
 
-          {/* SECTION 4: PROPERTY STRUCTURE (TOWERS & DIFFERENT FLOOR COUNTS) */}
-          {activeTab === 'structure' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              <div>
-                <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
-                  Section 4: Property Structure & Towers
-                </h3>
-              </div>
-
-              {/* Add New Block Form */}
+          {/* Modal Scrollable Body */}
+          <div
+            className="modal-body"
+            style={{
+              flex: 1,
+              overflowY: 'auto',
+              padding: '1.5rem 1.5rem 2.25rem 1.5rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '1.25rem'
+            }}
+          >
+            {formError && (
               <div
                 style={{
-                  padding: '1rem',
-                  backgroundColor: 'var(--light-blue)',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--primary-blue-border)',
                   display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.75rem'
+                  alignItems: 'center',
+                  gap: '0.6rem',
+                  padding: '0.75rem 1rem',
+                  borderRadius: 'var(--radius-md)',
+                  backgroundColor: 'var(--error-bg)',
+                  border: '1px solid var(--error-border)',
+                  color: 'var(--error)',
+                  fontSize: '0.8125rem',
+                  fontWeight: 600
                 }}
               >
-                <div style={{ fontWeight: 700, fontSize: '0.8125rem', color: 'var(--dark-navy)' }}>
-                  + Add Block / Tower with Custom Floor Count
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
+                <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                <span>{formError}</span>
+              </div>
+            )}
+
+            {/* SECTION 1: BASIC INFO */}
+            {currentStep.id === 'basic' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.125rem' }}>
+                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
+                  Section 1: Basic Property Information
+                </h3>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                    gap: '1rem'
+                  }}
+                >
                   <div>
-                    <label className="text-xs font-semibold text-muted">Tower / Block Name</label>
+                    <label className="form-label">Property Name *</label>
                     <input
                       type="text"
                       className="form-input"
-                      placeholder="e.g. Tower C (Crown Wing)"
-                      value={newBlockDef.name}
-                      onChange={(e) => setNewBlockDef({ ...newBlockDef, name: e.target.value })}
+                      placeholder="Enter property name"
+                      value={formData.name}
+                      onChange={(e) => updateForm({ name: e.target.value })}
                     />
                   </div>
+
                   <div>
-                    <label className="text-xs font-semibold text-muted">Floors in this Block</label>
-                    <input
-                      type="number"
-                      min="1"
-                      max="100"
-                      className="form-input"
-                      value={newBlockDef.floorsCount}
-                      onChange={(e) => setNewBlockDef({ ...newBlockDef, floorsCount: e.target.value })}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-muted">Flats per Floor</label>
-                    <input
-                      type="number"
-                      min="1"
-                      max="20"
-                      className="form-input"
-                      value={newBlockDef.flatsPerFloor}
-                      onChange={(e) => setNewBlockDef({ ...newBlockDef, flatsPerFloor: e.target.value })}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'flex-end' }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={handleAddBlockToStructure}
-                      style={{ width: '100%' }}
-                    >
-                      <Plus size={16} />
-                      Add Tower
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Current Configured Blocks List */}
-              <div>
-                <div className="text-xs font-semibold text-muted" style={{ marginBottom: '0.5rem' }}>
-                  CONFIGURED TOWERS ({formData.blocks.length})
-                </div>
-
-                {formData.blocks.length === 0 ? (
-                  <div className="text-xs text-muted" style={{ padding: '1rem', border: '1px dashed var(--border-color)', borderRadius: 'var(--radius-md)', textAlign: 'center' }}>
-                    No blocks added yet. Add a tower above.
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
-                    {formData.blocks.map((block) => (
-                      <div
-                        key={block.id}
-                        style={{
-                          padding: '0.75rem 1rem',
-                          backgroundColor: 'var(--bg-card)',
-                          borderRadius: 'var(--radius-md)',
-                          border: '1px solid var(--border-color)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between'
-                        }}
-                      >
-                        <div>
-                          <div style={{ fontWeight: 700, color: 'var(--dark-navy)', fontSize: '0.875rem' }}>
-                            {block.name}
-                          </div>
-                          <div className="text-xs text-muted">
-                            {block.floorsCount} Floors • {block.flatsCount} Units • Status: {block.status}
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm text-error"
-                          onClick={() => handleRemoveBlock(block.id)}
-                          title="Remove Block"
-                        >
-                          <Trash2 size={16} color="var(--error)" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* SECTION 5: PROPERTY DOCUMENTS */}
-          {activeTab === 'documents' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              <div>
-                <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
-                  Section 5: Property Documents
-                </h3>
-              </div>
-
-              {/* Upload Document Box */}
-              <div
-                style={{
-                  padding: '1rem',
-                  backgroundColor: 'var(--bg-subtle)',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--border-color)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.75rem'
-                }}
-              >
-                <div style={{ fontWeight: 700, fontSize: '0.8125rem', color: 'var(--dark-navy)' }}>
-                  + Attach Property Document
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem' }}>
-                  <div>
-                    <label className="text-xs font-semibold text-muted">Document Name</label>
+                    <label className="form-label">Property Code *</label>
                     <input
                       type="text"
                       className="form-input"
-                      placeholder="e.g. Master Site Map"
-                      value={newDocDef.name}
-                      onChange={(e) => setNewDocDef({ ...newDocDef, name: e.target.value })}
+                      placeholder="Enter property code"
+                      value={formData.code}
+                      onChange={(e) => updateForm({ code: e.target.value })}
                     />
                   </div>
 
                   <div>
-                    <label className="text-xs font-semibold text-muted">Document Category</label>
+                    <label className="form-label">Property Type *</label>
                     <select
                       className="form-select"
-                      value={newDocDef.category}
-                      onChange={(e) => setNewDocDef({ ...newDocDef, category: e.target.value })}
+                      value={formData.propertyType}
+                      onChange={(e) => updateForm({ propertyType: e.target.value })}
                     >
-                      {availableDocCategories.map((cat) => (
-                        <option key={cat} value={cat}>{cat}</option>
+                      <option value="">Select Property Type</option>
+                      {availablePropertyTypes.map((pt) => (
+                        <option key={pt} value={pt}>
+                          {pt}
+                        </option>
                       ))}
                     </select>
                   </div>
 
                   <div>
-                    <label className="text-xs font-semibold text-muted">File Name / Reference</label>
+                    <label className="form-label">Property Status *</label>
+                    <select
+                      className="form-select"
+                      value={formData.status === 'Draft' ? '' : formData.status}
+                      onChange={(e) => updateForm({ status: e.target.value })}
+                    >
+                      <option value="">Select Property Status</option>
+                      {availablePropertyStatuses
+                        .filter((s) => s.toLowerCase() !== 'draft')
+                        .map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="form-label">Registration / RERA Number</label>
                     <input
                       type="text"
                       className="form-input"
-                      placeholder="e.g. site_plan_v2.pdf"
-                      value={newDocDef.fileName}
-                      onChange={(e) => setNewDocDef({ ...newDocDef, fileName: e.target.value })}
+                      placeholder="Enter registration number"
+                      value={formData.registrationNumber}
+                      onChange={(e) => updateForm({ registrationNumber: e.target.value })}
                     />
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                  <div>
+                    <label className="form-label">Built Year</label>
+                    <input
+                      type="number"
+                      min="1900"
+                      max="2100"
+                      className="form-input"
+                      placeholder="Enter built year"
+                      value={formData.builtYear}
+                      onChange={(e) => updateForm({ builtYear: e.target.value })}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="form-label">Total Land Area</label>
+                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        className="form-input"
+                        style={{ flex: 1 }}
+                        placeholder="Enter area"
+                        value={formData.landAreaValue}
+                        onChange={(e) => updateForm({ landAreaValue: e.target.value })}
+                      />
+                      <select
+                        className="form-select"
+                        style={{ width: '190px', flexShrink: 0 }}
+                        value={formData.landAreaUnit}
+                        onChange={(e) => updateForm({ landAreaUnit: e.target.value })}
+                        aria-label="Land area unit"
+                      >
+                        <option value="">Select Unit</option>
+                        {LAND_AREA_UNITS.map((unit) => (
+                          <option key={unit} value={unit}>
+                            {unit}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="form-label">Tagline</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="Enter property tagline"
+                      value={formData.tagline}
+                      onChange={(e) => updateForm({ tagline: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="form-label">Property Description</label>
+                  <textarea
+                    rows={3}
+                    className="form-textarea"
+                    placeholder="Enter property overview and key highlights"
+                    value={formData.description}
+                    onChange={(e) => updateForm({ description: e.target.value })}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* SECTION 2: LOCATION */}
+            {currentStep.id === 'location' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.125rem' }}>
+                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
+                  Section 2: Location &amp; Map Coordinates
+                </h3>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                    gap: '1rem'
+                  }}
+                >
+                  <div>
+                    <label className="form-label">Address Line 1 *</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="Enter street address / locality"
+                      value={formData.address}
+                      onChange={(e) => updateForm({ address: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label">Address Line 2 / Landmark</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="Enter landmark or phase"
+                      value={formData.address2}
+                      onChange={(e) => updateForm({ address2: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label">City *</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="Enter city"
+                      value={formData.city}
+                      onChange={(e) => updateForm({ city: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label">State *</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="Enter state"
+                      value={formData.state}
+                      onChange={(e) => updateForm({ state: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label">Postal / ZIP Code *</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="Enter postal code"
+                      value={formData.zip}
+                      onChange={(e) => updateForm({ zip: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label">Country *</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="Enter country"
+                      value={formData.country}
+                      onChange={(e) => updateForm({ country: e.target.value })}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="form-label">Latitude</label>
+                    <input
+                      type="number"
+                      step="any"
+                      className="form-input"
+                      placeholder="Enter latitude (auto-filled from map)"
+                      value={formData.latitude}
+                      onChange={(e) => updateForm({ latitude: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label">Longitude</label>
+                    <input
+                      type="number"
+                      step="any"
+                      className="form-input"
+                      placeholder="Enter longitude (auto-filled from map)"
+                      value={formData.longitude}
+                      onChange={(e) => updateForm({ longitude: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="form-label">Search &amp; Pin Exact Location on Map</label>
+                  <InteractiveLocationPicker
+                    latitude={formData.latitude}
+                    longitude={formData.longitude}
+                    onLocationSelect={(loc) => {
+                      updateForm((prev) => ({
+                        ...prev,
+                        latitude:
+                          loc.latitude !== undefined && loc.latitude !== null
+                            ? String(loc.latitude)
+                            : prev.latitude,
+                        longitude:
+                          loc.longitude !== undefined && loc.longitude !== null
+                            ? String(loc.longitude)
+                            : prev.longitude,
+                        mapLink: loc.mapLink || prev.mapLink,
+                        address: prev.address || loc.address || '',
+                        city: prev.city || loc.city || '',
+                        state: prev.state || loc.state || '',
+                        zip: prev.zip || loc.zip || '',
+                        country: prev.country || loc.country || ''
+                      }));
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* SECTION 3: IMAGES (DIRECT UPLOAD ONLY) */}
+            {currentStep.id === 'images' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '0.75rem'
+                  }}
+                >
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
+                      Section 3: Property Images
+                    </h3>
+                    <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', margin: '0.25rem 0 0' }}>
+                      Upload one or more images directly and choose a cover image for this property.
+                    </p>
+                  </div>
+
+                  <label
+                    className="btn btn-primary"
+                    style={{
+                      cursor: isUploadingImages ? 'wait' : 'pointer',
+                      opacity: isUploadingImages ? 0.7 : 1
+                    }}
+                  >
+                    {isUploadingImages ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
+                    {isUploadingImages ? 'Uploading...' : 'Upload Images'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={isUploadingImages}
+                      onChange={handleMultipleImagesUpload}
+                      style={{ display: 'none' }}
+                    />
+                  </label>
+                </div>
+
+                {allUploadedImages.length === 0 ? (
+                  <div
+                    style={{
+                      border: '2px dashed var(--border-color)',
+                      borderRadius: 'var(--radius-lg)',
+                      padding: '2.5rem 1.5rem',
+                      textAlign: 'center',
+                      backgroundColor: 'var(--bg-subtle)'
+                    }}
+                  >
+                    <ImageIcon size={32} style={{ color: 'var(--text-muted)', margin: '0 auto 0.5rem' }} />
+                    <div style={{ fontWeight: 600, color: 'var(--dark-navy)', marginBottom: '0.25rem' }}>
+                      No images uploaded yet
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                      Click &ldquo;Upload Images&rdquo; above to select one or multiple property photos.
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
+                      gap: '1rem'
+                    }}
+                  >
+                    {allUploadedImages.map((rawUrl, idx) => {
+                      const isCover = formData.image === rawUrl;
+                      const previewSrc = resolveFileUrl(rawUrl);
+                      return (
+                        <div
+                          key={rawUrl + idx}
+                          className="card"
+                          style={{
+                            overflow: 'hidden',
+                            border: isCover
+                              ? '2px solid var(--primary-blue)'
+                              : '1px solid var(--border-color)',
+                            display: 'flex',
+                            flexDirection: 'column'
+                          }}
+                        >
+                          <div style={{ position: 'relative', height: '150px', backgroundColor: 'var(--bg-subtle)' }}>
+                            <img
+                              src={previewSrc}
+                              alt={`Property upload ${idx + 1}`}
+                              style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                            />
+                            {isCover && (
+                              <span
+                                className="badge badge-blue"
+                                style={{
+                                  position: 'absolute',
+                                  top: '0.5rem',
+                                  left: '0.5rem',
+                                  backgroundColor: 'var(--primary-blue)',
+                                  color: '#FFFFFF'
+                                }}
+                              >
+                                <Star size={11} />
+                                Primary Cover
+                              </span>
+                            )}
+                          </div>
+                          <div
+                            style={{
+                              padding: '0.5rem 0.625rem',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '0.4rem'
+                            }}
+                          >
+                            {isCover ? (
+                              <span style={{ fontSize: '0.75rem', color: 'var(--primary-blue)', fontWeight: 700 }}>
+                                Cover Photo
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => handleSetCoverImage(rawUrl)}
+                              >
+                                Set as Cover
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon-sm"
+                              onClick={() => handleRemoveImage(rawUrl)}
+                              style={{ color: 'var(--error)' }}
+                              title="Remove Image"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* SECTION 4: STRUCTURE (APARTMENTS / TOWERS / FLOORS / FLATS) */}
+            {currentStep.id === 'structure' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.125rem' }}>
+                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
+                  Section 4: Property Structure (Apartments, Towers, Floors &amp; Flats)
+                </h3>
+
+                {/* Apartment Level Question */}
+                <div
+                  className="card"
+                  style={{
+                    padding: '1rem',
+                    backgroundColor: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-color)'
+                  }}
+                >
+                  <div
+                    style={{
+                      fontWeight: 700,
+                      fontSize: '0.875rem',
+                      color: 'var(--dark-navy)',
+                      marginBottom: '0.625rem'
+                    }}
+                  >
+                    Does this property contain multiple apartments/communities?
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
                     <button
                       type="button"
-                      className="btn btn-secondary"
-                      onClick={handleAddDocument}
-                      style={{ width: '100%' }}
+                      className={
+                        formData.hasMultipleApartments === true
+                          ? 'btn btn-primary'
+                          : 'btn btn-secondary'
+                      }
+                      onClick={() => handleToggleMultipleApartments(true)}
                     >
-                      <Upload size={14} />
-                      Attach Document
+                      Yes
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        formData.hasMultipleApartments === false
+                          ? 'btn btn-primary'
+                          : 'btn btn-secondary'
+                      }
+                      onClick={() => handleToggleMultipleApartments(false)}
+                    >
+                      No
                     </button>
                   </div>
                 </div>
-              </div>
 
-              {/* Attached Documents List */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                <div className="text-xs font-semibold text-muted">
-                  ATTACHED DOCUMENTS ({formData.documents.length})
-                </div>
-
-                {formData.documents.map((doc) => (
-                  <div
-                    key={doc.id}
-                    style={{
-                      padding: '0.75rem 1rem',
-                      backgroundColor: 'var(--bg-card)',
-                      borderRadius: 'var(--radius-sm)',
-                      border: '1px solid var(--border-color)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between'
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 700, color: 'var(--dark-navy)', fontSize: '0.8125rem' }}>
-                        {doc.name}
+                {/* YES: MULTIPLE APARTMENTS / COMMUNITIES */}
+                {formData.hasMultipleApartments === true && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                    <div
+                      className="card"
+                      style={{ padding: '1rem', border: '1px solid var(--border-color)' }}
+                    >
+                      <div
+                        style={{
+                          fontWeight: 700,
+                          fontSize: '0.875rem',
+                          color: 'var(--dark-navy)',
+                          marginBottom: '0.75rem'
+                        }}
+                      >
+                        Add Apartment / Community
                       </div>
-                      <div className="text-xs text-muted">
-                        Category: <strong>{doc.category}</strong> • {doc.fileName} • {doc.fileSize || '2.4 MB'}
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                          gap: '0.85rem'
+                        }}
+                      >
+                        <div>
+                          <label className="form-label">Apartment / Community Name *</label>
+                          <input
+                            type="text"
+                            className="form-input"
+                            placeholder="Enter apartment name"
+                            value={newApartment.name}
+                            onChange={(e) =>
+                              setNewApartment((p) => ({ ...p, name: e.target.value }))
+                            }
+                          />
+                        </div>
+                        <div>
+                          <label className="form-label">Code</label>
+                          <input
+                            type="text"
+                            className="form-input"
+                            placeholder="Enter apartment code"
+                            value={newApartment.code}
+                            onChange={(e) =>
+                              setNewApartment((p) => ({ ...p, code: e.target.value }))
+                            }
+                          />
+                        </div>
+                        <div>
+                          <label className="form-label">Details / Description</label>
+                          <input
+                            type="text"
+                            className="form-input"
+                            placeholder="Enter short description"
+                            value={newApartment.description}
+                            onChange={(e) =>
+                              setNewApartment((p) => ({ ...p, description: e.target.value }))
+                            }
+                          />
+                        </div>
+                      </div>
+                      <div style={{ marginTop: '0.75rem' }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={handleAddApartment}
+                        >
+                          <Plus size={15} />
+                          Add Apartment
+                        </button>
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => handleRemoveDocument(doc.id)}
-                    >
-                      <Trash2 size={16} color="var(--error)" />
-                    </button>
+                    {(formData.apartments || []).length === 0 ? (
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                        Add one or more apartments above to start adding towers and flats inside each apartment.
+                      </div>
+                    ) : (
+                      (formData.apartments || []).map((ap, apIdx) => (
+                        <div
+                          key={ap.id || apIdx}
+                          className="card"
+                          style={{
+                            padding: '1rem',
+                            border: '1.5px solid var(--primary-blue-border)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '1rem'
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'flex-start',
+                              justifyContent: 'space-between',
+                              gap: '0.75rem',
+                              flexWrap: 'wrap'
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                                gap: '0.75rem',
+                                flex: 1
+                              }}
+                            >
+                              <div>
+                                <label className="form-label">Apartment Name *</label>
+                                <input
+                                  type="text"
+                                  className="form-input"
+                                  placeholder="Enter apartment name"
+                                  value={ap.name}
+                                  onChange={(e) =>
+                                    updateForm((prev) => ({
+                                      ...prev,
+                                      apartments: prev.apartments.map((item) =>
+                                        item.id === ap.id ? { ...item, name: e.target.value } : item
+                                      )
+                                    }))
+                                  }
+                                />
+                              </div>
+                              <div>
+                                <label className="form-label">Apartment Code</label>
+                                <input
+                                  type="text"
+                                  className="form-input"
+                                  placeholder="Enter apartment code"
+                                  value={ap.code}
+                                  onChange={(e) =>
+                                    updateForm((prev) => ({
+                                      ...prev,
+                                      apartments: prev.apartments.map((item) =>
+                                        item.id === ap.id ? { ...item, code: e.target.value } : item
+                                      )
+                                    }))
+                                  }
+                                />
+                              </div>
+                              <div>
+                                <label className="form-label">Details</label>
+                                <input
+                                  type="text"
+                                  className="form-input"
+                                  placeholder="Enter details"
+                                  value={ap.description}
+                                  onChange={(e) =>
+                                    updateForm((prev) => ({
+                                      ...prev,
+                                      apartments: prev.apartments.map((item) =>
+                                        item.id === ap.id
+                                          ? { ...item, description: e.target.value }
+                                          : item
+                                      )
+                                    }))
+                                  }
+                                />
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              className="btn btn-cancel btn-sm"
+                              onClick={() => handleRemoveApartment(ap.id)}
+                              style={{ marginTop: '1.35rem' }}
+                            >
+                              <Trash2 size={14} />
+                              Remove Apartment
+                            </button>
+                          </div>
+
+                          <TowerCreatorAndList
+                            apartmentId={ap.id}
+                            apartmentCode={ap.code}
+                            blocks={formData.blocks || []}
+                            onAddBlock={(blk) =>
+                              updateForm((prev) => ({
+                                ...prev,
+                                blocks: [...(prev.blocks || []), blk]
+                              }))
+                            }
+                            onUpdateBlock={(blkId, patch) =>
+                              updateForm((prev) => ({
+                                ...prev,
+                                blocks: (prev.blocks || []).map((b) =>
+                                  b.id === blkId ? { ...b, ...patch } : b
+                                )
+                              }))
+                            }
+                            onDeleteBlock={(blkId) =>
+                              updateForm((prev) => ({
+                                ...prev,
+                                blocks: (prev.blocks || []).filter((b) => b.id !== blkId)
+                              }))
+                            }
+                            expandedBlockIds={expandedBlockIds}
+                            onToggleExpand={(blkId) =>
+                              setExpandedBlockIds((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(blkId)) next.delete(blkId);
+                                else next.add(blkId);
+                                return next;
+                              })
+                            }
+                          />
+                        </div>
+                      ))
+                    )}
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
+                )}
 
-          {/* SECTION 6: PROPERTY MANAGEMENT INFO */}
-          {activeTab === 'management' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              <div>
-                <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
-                  Section 6: Property Management & Governance
+                {/* NO: DIRECT TOWERS / BLOCKS */}
+                {formData.hasMultipleApartments === false && (
+                  <TowerCreatorAndList
+                    apartmentId={null}
+                    apartmentCode={null}
+                    blocks={formData.blocks || []}
+                    onAddBlock={(blk) =>
+                      updateForm((prev) => ({
+                        ...prev,
+                        blocks: [...(prev.blocks || []), blk]
+                      }))
+                    }
+                    onUpdateBlock={(blkId, patch) =>
+                      updateForm((prev) => ({
+                        ...prev,
+                        blocks: (prev.blocks || []).map((b) =>
+                          b.id === blkId ? { ...b, ...patch } : b
+                        )
+                      }))
+                    }
+                    onDeleteBlock={(blkId) =>
+                      updateForm((prev) => ({
+                        ...prev,
+                        blocks: (prev.blocks || []).filter((b) => b.id !== blkId)
+                      }))
+                    }
+                    expandedBlockIds={expandedBlockIds}
+                    onToggleExpand={(blkId) =>
+                      setExpandedBlockIds((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(blkId)) next.delete(blkId);
+                        else next.add(blkId);
+                        return next;
+                      })
+                    }
+                  />
+                )}
+              </div>
+            )}
+
+            {/* SECTION 5: DOCUMENTS (MULTI-FILE UPLOAD) */}
+            {currentStep.id === 'documents' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
+                  Section 5: Property Documents
                 </h3>
-              </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
-                <div>
-                  <label className="form-label">Property Manager Name</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={formData.propertyManager}
-                    onChange={(e) => setFormData({ ...formData, propertyManager: e.target.value })}
-                  />
-                </div>
+                <div
+                  className="card"
+                  style={{
+                    padding: '1rem',
+                    backgroundColor: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-color)',
+                    display: 'flex',
+                    alignItems: 'flex-end',
+                    gap: '0.75rem',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: '200px' }}>
+                    <label className="form-label">Document Category for Uploaded Files</label>
+                    <select
+                      className="form-select"
+                      value={docUploadCategory}
+                      onChange={(e) => setDocUploadCategory(e.target.value)}
+                    >
+                      <option value="">Select Document Category</option>
+                      {availableDocCategories.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                <div>
-                  <label className="form-label">Manager Contact Number</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={formData.propertyManagerContact}
-                    onChange={(e) => setFormData({ ...formData, propertyManagerContact: e.target.value })}
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">RWA Registration Status</label>
-                  <select
-                    className="form-select"
-                    value={formData.rwaStatus}
-                    onChange={(e) => setFormData({ ...formData, rwaStatus: e.target.value })}
+                  <label
+                    className="btn btn-primary"
+                    style={{
+                      cursor: isUploadingDocs ? 'wait' : 'pointer',
+                      opacity: isUploadingDocs ? 0.7 : 1
+                    }}
                   >
-                    <option value="Active">Active Registered RWA</option>
-                    <option value="Not Registered">Not Registered / In Formation</option>
-                  </select>
+                    {isUploadingDocs ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
+                    {isUploadingDocs ? 'Uploading Documents...' : 'Upload Documents'}
+                    <input
+                      type="file"
+                      multiple
+                      accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.csv,.txt"
+                      disabled={isUploadingDocs}
+                      onChange={handleMultipleDocumentsUpload}
+                      style={{ display: 'none' }}
+                    />
+                  </label>
                 </div>
 
-                <div>
-                  <label className="form-label">Emergency Line (24/7)</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    value={formData.emergencyContact}
-                    onChange={(e) => setFormData({ ...formData, emergencyContact: e.target.value })}
-                  />
-                </div>
+                {(formData.documents || []).length === 0 ? (
+                  <div
+                    style={{
+                      border: '2px dashed var(--border-color)',
+                      borderRadius: 'var(--radius-lg)',
+                      padding: '2rem 1.5rem',
+                      textAlign: 'center',
+                      backgroundColor: 'var(--bg-subtle)'
+                    }}
+                  >
+                    <FileText size={30} style={{ color: 'var(--text-muted)', margin: '0 auto 0.5rem' }} />
+                    <div style={{ fontWeight: 600, color: 'var(--dark-navy)' }}>
+                      No documents uploaded
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                      Select one or multiple PDF, Word, or image documents to attach to this property.
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
+                    {(formData.documents || []).map((doc, idx) => (
+                      <div
+                        key={doc.id || idx}
+                        className="card"
+                        style={{
+                          padding: '0.75rem 1rem',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.75rem',
+                          flexWrap: 'wrap'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0, flex: 1 }}>
+                          <FileText size={18} style={{ color: 'var(--primary-blue)', flexShrink: 0 }} />
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--dark-navy)', wordBreak: 'break-word' }}>
+                              {doc.fileName || doc.name}
+                            </div>
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+                              {doc.fileType || 'Document'} • {doc.fileSize || '—'} • {doc.uploadDate || ''}
+                            </div>
+                          </div>
+                        </div>
 
-                <div style={{ gridColumn: '1 / -1' }}>
-                  <label className="form-label">Internal Administrative Notes</label>
-                  <textarea
-                    className="form-input"
-                    rows="3"
-                    value={formData.internalNotes}
-                    onChange={(e) => setFormData({ ...formData, internalNotes: e.target.value })}
-                  />
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <select
+                            className="form-select"
+                            style={{ width: '175px', padding: '0.35rem 0.5rem', fontSize: '0.8125rem' }}
+                            value={doc.category || ''}
+                            onChange={(e) => {
+                              const nextCat = e.target.value;
+                              updateForm((prev) => ({
+                                ...prev,
+                                documents: (prev.documents || []).map((d, dIdx) =>
+                                  dIdx === idx ? { ...d, category: nextCat } : d
+                                )
+                              }));
+                            }}
+                          >
+                            <option value="">Select Category</option>
+                            {availableDocCategories.map((cat) => (
+                              <option key={cat} value={cat}>
+                                {cat}
+                              </option>
+                            ))}
+                          </select>
+
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-icon-sm"
+                            onClick={() =>
+                              updateForm((prev) => ({
+                                ...prev,
+                                documents: (prev.documents || []).filter((_, dIdx) => dIdx !== idx)
+                              }))
+                            }
+                            style={{ color: 'var(--error)' }}
+                            title="Remove Document"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* SECTION 6: PROPERTY MANAGEMENT */}
+            {currentStep.id === 'management' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.125rem' }}>
+                <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
+                  Section 6: Property Management
+                </h3>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                    gap: '1rem'
+                  }}
+                >
+                  <div>
+                    <label className="form-label">Property Manager Name</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="Enter property manager name"
+                      value={formData.propertyManager}
+                      onChange={(e) => updateForm({ propertyManager: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label">Property Manager Contact</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="Enter manager mobile number"
+                      value={formData.propertyManagerContact}
+                      onChange={(e) => updateForm({ propertyManagerContact: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="form-label">Emergency Contact Number</label>
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="Enter emergency contact number"
+                      value={formData.emergencyContact}
+                      onChange={(e) => updateForm({ emergencyContact: e.target.value })}
+                    />
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
-        </div>
-
-        {/* Modal Footer Actions strictly matching PRD Section 4.D */}
-        <div
-          className="modal-footer"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '1rem 1.5rem',
-            borderTop: '1px solid var(--border-color)',
-            backgroundColor: 'var(--bg-card)',
-            flexShrink: 0
-          }}
-        >
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => setPropertyFormModal({ isOpen: false, mode: 'create', propertyId: null })}
-          >
-            Cancel
-          </button>
-
-          <div style={{ display: 'flex', gap: '0.75rem' }}>
-            <button
-              type="submit"
-              className="btn btn-primary"
-            >
-              <CheckCircle2 size={16} />
-              {mode === 'edit' ? 'Update Property Record' : 'Save Property'}
-            </button>
+            )}
           </div>
-        </div>
-      </form>
-    </Modal>
+
+          {/* Modal Footer Actions matching Add Agency wizard */}
+          <div
+            className="modal-footer"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '1rem 1.5rem',
+              borderTop: '1px solid var(--border-color)',
+              backgroundColor: 'var(--bg-card)',
+              flexShrink: 0
+            }}
+          >
+            <button
+              type="button"
+              className="btn btn-cancel"
+              onClick={handleRequestClose}
+              disabled={isSaving}
+            >
+              Cancel
+            </button>
+
+            <div style={{ display: 'flex', gap: '0.75rem' }}>
+              {stepIndex > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    setFormError('');
+                    setStepIndex((i) => Math.max(0, i - 1));
+                  }}
+                  disabled={isSaving}
+                >
+                  Previous Step
+                </button>
+              )}
+
+              {!isFinalStep ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setFormError('');
+                    setStepIndex((i) => Math.min(STEPS.length - 1, i + 1));
+                  }}
+                  disabled={isSaving}
+                >
+                  Next Step &rarr;
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={isSaving || isUploadingImages || isUploadingDocs}
+                >
+                  <CheckCircle2 size={16} />
+                  {submitLabel}
+                </button>
+              )}
+            </div>
+          </div>
+        </form>
+      </Modal>
+
+      <DraftConfirmDialog
+        isOpen={showDraftConfirm}
+        entityLabel="property"
+        isSaving={isSaving}
+        onSaveDraft={handleSaveDraft}
+        onDiscard={closeImmediately}
+        onContinue={() => setShowDraftConfirm(false)}
+      />
+    </>
   );
 }

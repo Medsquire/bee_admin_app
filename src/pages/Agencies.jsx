@@ -44,8 +44,31 @@ export default function Agencies() {
 
   const availabilities = ['ALL', 'Available', 'Partially Available', 'Fully Allocated'];
 
+  const draftCount = useMemo(
+    () => agencies.filter((ag) => ag.registrationStatus === 'Draft').length,
+    [agencies]
+  );
+
+  const activeAgenciesTotal = useMemo(
+    () => agencies.filter((ag) => ag.registrationStatus !== 'Draft').length,
+    [agencies]
+  );
+
   const filteredAgencies = useMemo(() => {
     return agencies.filter((agency) => {
+      if (selectedStatus === 'Draft') {
+        if (agency.registrationStatus !== 'Draft') return false;
+      } else if (selectedStatus === 'ALL') {
+        if (agency.registrationStatus === 'Draft') return false;
+      } else {
+        if (
+          agency.registrationStatus !== selectedStatus &&
+          !agency.agreementStatus?.toLowerCase().includes(selectedStatus.toLowerCase())
+        ) {
+          return false;
+        }
+      }
+
       // Category filter
       if (
         selectedCategory !== 'ALL' &&
@@ -57,16 +80,6 @@ export default function Agencies() {
       // Availability filter
       if (selectedAvailability !== 'ALL' && agency.availabilityStatus !== selectedAvailability) {
         return false;
-      }
-
-      // Registration / Agreement Status filter
-      if (selectedStatus !== 'ALL') {
-        if (
-          agency.registrationStatus !== selectedStatus &&
-          !agency.agreementStatus?.toLowerCase().includes(selectedStatus.toLowerCase())
-        ) {
-          return false;
-        }
       }
 
       // Search query
@@ -90,7 +103,7 @@ export default function Agencies() {
         <div className="kpi-grid kpi-grid-5">
           <StatCard
             title="Total Registered Agencies"
-            value={agencies.length}
+            value={activeAgenciesTotal}
             icon={Briefcase}
             color="navy"
           />
@@ -184,6 +197,16 @@ export default function Agencies() {
               </button>
             </div>
 
+            {/* Drafts View Toggle Button */}
+            <button
+              type="button"
+              className={selectedStatus === 'Draft' ? 'btn btn-primary' : 'btn btn-secondary'}
+              onClick={() => setSelectedStatus(selectedStatus === 'Draft' ? 'ALL' : 'Draft')}
+              style={{ fontWeight: 600 }}
+            >
+              Drafts ({draftCount})
+            </button>
+
             {/* Add Agency Button strictly matching PRD Section 5.A */}
             <button
               type="button"
@@ -257,11 +280,11 @@ export default function Agencies() {
           <div style={{ minWidth: '160px' }}>
             <select
               className="form-select"
-              value={selectedStatus}
+              value={selectedStatus === 'Draft' ? 'ALL' : selectedStatus}
               onChange={(e) => setSelectedStatus(e.target.value)}
             >
               <option value="ALL">All Registration Statuses</option>
-              {REGISTRATION_STATUSES.map((st) => (
+              {REGISTRATION_STATUSES.filter((st) => st !== 'Draft').map((st) => (
                 <option key={st} value={st}>
                   {st}
                 </option>

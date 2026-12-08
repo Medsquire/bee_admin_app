@@ -11,18 +11,33 @@ export default function InteractiveLocationPicker({
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
   const markerRef = useRef(null);
+  const searchDebounceRef = useRef(null);
+  const searchWrapperRef = useRef(null);
 
-  // Default coordinates (Hyderabad Financial District / HITEC City area: 17.4401, 78.3489)
-  const defaultLat = latitude ? parseFloat(latitude) : 17.4401;
-  const defaultLng = longitude ? parseFloat(longitude) : 78.3489;
+  const hasValidInputCoords =
+    latitude !== '' &&
+    latitude !== null &&
+    latitude !== undefined &&
+    longitude !== '' &&
+    longitude !== null &&
+    longitude !== undefined &&
+    !Number.isNaN(Number(latitude)) &&
+    !Number.isNaN(Number(longitude));
 
-  const [currentCoords, setCurrentCoords] = useState({ lat: defaultLat, lng: defaultLng });
+  // Map view defaults to Hyderabad when no coordinates are set yet, without writing them into form state
+  const viewLat = hasValidInputCoords ? parseFloat(latitude) : 17.4401;
+  const viewLng = hasValidInputCoords ? parseFloat(longitude) : 78.3489;
+
+  const [currentCoords, setCurrentCoords] = useState(
+    hasValidInputCoords ? { lat: viewLat, lng: viewLng } : null
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [searchResults, setSearchResults] = useState([]);
+  const [showDropdown, setShowDropdown] = useState(false);
+  const [searchMessage, setSearchMessage] = useState('');
   const [isGeocoding, setIsGeocoding] = useState(false);
 
-  // Custom sleek on-brand Leaflet divIcon
   const createCustomPin = () => {
     return L.divIcon({
       className: 'bee-map-pin',
@@ -60,8 +75,25 @@ export default function InteractiveLocationPicker({
     });
   };
 
-  // Reverse Geocode using OpenStreetMap Nominatim
+  // Close suggestions dropdown on outside click inside modal
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (searchWrapperRef.current && !searchWrapperRef.current.contains(e.target)) {
+        setShowDropdown(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
   const reverseGeocode = async (lat, lng) => {
+    // Emit coordinates immediately so form fields update without waiting on network
+    onLocationSelect({
+      latitude: Number(lat.toFixed(6)),
+      longitude: Number(lng.toFixed(6)),
+      mapLink: `https://www.google.com/maps?q=${lat},${lng}`
+    });
+
     setIsGeocoding(true);
     try {
       const res = await fetch(
@@ -74,15 +106,15 @@ export default function InteractiveLocationPicker({
 
         const streetParts = [
           addr.house_number,
-          addr.road || addr.street || addr.residential || addr.neighbourhood
+          addr.road || addr.street || addr.residential || addr.neighbourhood || addr.suburb
         ].filter(Boolean);
 
-        const newAddress = streetParts.length > 0 ? streetParts.join(' ') : (data.display_name?.split(',')[0] || '');
+        const newAddress =
+          streetParts.length > 0 ? streetParts.join(' ') : data.display_name?.split(',')[0] || '';
         const newCity = addr.city || addr.town || addr.municipality || addr.suburb || addr.county || '';
         const newState = addr.state || addr.province || '';
         const newZip = addr.postcode || '';
-        const newCountry = addr.country || 'India';
-        const mapUrl = `https://www.google.com/maps?q=${lat},${lng}`;
+        const newCountry = addr.country || '';
 
         onLocationSelect({
           latitude: Number(lat.toFixed(6)),
@@ -92,156 +124,196 @@ export default function InteractiveLocationPicker({
           state: newState,
           zip: newZip,
           country: newCountry,
-          mapLink: mapUrl
-        });
-      } else {
-        onLocationSelect({
-          latitude: Number(lat.toFixed(6)),
-          longitude: Number(lng.toFixed(6)),
           mapLink: `https://www.google.com/maps?q=${lat},${lng}`
         });
       }
     } catch {
-      onLocationSelect({
-        latitude: Number(lat.toFixed(6)),
-        longitude: Number(lng.toFixed(6)),
-        mapLink: `https://www.google.com/maps?q=${lat},${lng}`
-      });
+      // Coordinate update already emitted above
     } finally {
       setIsGeocoding(false);
     }
   };
 
-  // Initialize Map
+  // Initialize Leaflet Map
   useEffect(() => {
-    if (!mapContainerRef.current) return;
-    if (mapInstanceRef.current) return;
+    if (!mapContainerRef.current || mapInstanceRef.current) return undefined;
 
-    const initialLat = latitude ? parseFloat(latitude) : defaultLat;
-    const initialLng = longitude ? parseFloat(longitude) : defaultLng;
-
-    // Create Leaflet map instance
     const map = L.map(mapContainerRef.current, {
-      center: [initialLat, initialLng],
-      zoom: 15,
+      center: [viewLat, viewLng],
+      zoom: hasValidInputCoords ? 15 : 12,
       zoomControl: true
     });
 
-    // OpenStreetMap tile layer (No API Key required, completely free & open source)
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+      attribution: '© OpenStreetMap'
     }).addTo(map);
 
-    // Draggable marker
-    const marker = L.marker([initialLat, initialLng], {
+    const marker = L.marker([viewLat, viewLng], {
       icon: createCustomPin(),
       draggable: true
     }).addTo(map);
 
-    marker.bindPopup(`<strong>Selected Property Location</strong><br/>Lat: ${initialLat.toFixed(5)}, Lng: ${initialLng.toFixed(5)}`);
+    marker.bindPopup(
+      `<strong>Selected Property Location</strong><br/>Lat: ${viewLat.toFixed(5)}, Lng: ${viewLng.toFixed(5)}`
+    );
 
-    // Handle marker dragend
     marker.on('dragend', () => {
       const pos = marker.getLatLng();
       setCurrentCoords({ lat: pos.lat, lng: pos.lng });
-      marker.setPopupContent(`<strong>Selected Property Location</strong><br/>Lat: ${pos.lat.toFixed(5)}, Lng: ${pos.lng.toFixed(5)}`);
+      marker.setPopupContent(
+        `<strong>Selected Property Location</strong><br/>Lat: ${pos.lat.toFixed(5)}, Lng: ${pos.lng.toFixed(5)}`
+      );
       reverseGeocode(pos.lat, pos.lng);
     });
 
-    // Handle map click
     map.on('click', (e) => {
       const { lat, lng } = e.latlng;
       marker.setLatLng([lat, lng]);
       setCurrentCoords({ lat, lng });
-      marker.setPopupContent(`<strong>Selected Property Location</strong><br/>Lat: ${lat.toFixed(5)}, Lng: ${lng.toFixed(5)}`);
+      marker.setPopupContent(
+        `<strong>Selected Property Location</strong><br/>Lat: ${lat.toFixed(5)}, Lng: ${lng.toFixed(5)}`
+      );
       reverseGeocode(lat, lng);
     });
 
     mapInstanceRef.current = map;
     markerRef.current = marker;
 
-    // Invalidate size once rendered
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       map.invalidateSize();
     }, 250);
 
     return () => {
+      clearTimeout(timer);
       map.remove();
       mapInstanceRef.current = null;
       markerRef.current = null;
     };
   }, []);
 
-  // Update marker position if latitude/longitude props change from outside
+  // Sync marker when latitude / longitude props change externally (e.g., manual input or draft load)
   useEffect(() => {
     if (!mapInstanceRef.current || !markerRef.current) return;
-    if (latitude && longitude) {
+    if (
+      latitude !== '' &&
+      latitude !== null &&
+      latitude !== undefined &&
+      longitude !== '' &&
+      longitude !== null &&
+      longitude !== undefined
+    ) {
       const lat = parseFloat(latitude);
       const lng = parseFloat(longitude);
-      if (!isNaN(lat) && !isNaN(lng)) {
+      if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
         const cur = markerRef.current.getLatLng();
-        if (Math.abs(cur.lat - lat) > 0.0001 || Math.abs(cur.lng - lng) > 0.0001) {
+        if (Math.abs(cur.lat - lat) > 0.00001 || Math.abs(cur.lng - lng) > 0.00001) {
           markerRef.current.setLatLng([lat, lng]);
-          mapInstanceRef.current.setView([lat, lng], mapInstanceRef.current.getZoom());
-          setCurrentCoords({ lat, lng });
+          mapInstanceRef.current.setView([lat, lng], Math.max(mapInstanceRef.current.getZoom(), 14));
         }
+        markerRef.current.setPopupContent(
+          `<strong>Selected Property Location</strong><br/>Lat: ${lat.toFixed(5)}, Lng: ${lng.toFixed(5)}`
+        );
+        setCurrentCoords({ lat, lng });
       }
+    } else {
+      setCurrentCoords(null);
     }
   }, [latitude, longitude]);
 
-  // Handle Search Input
-  const handleSearch = async (e) => {
-    if (e) e.preventDefault();
-    if (!searchQuery.trim()) return;
+  const performSearch = async (queryText, openEvenIfEmpty = false) => {
+    const q = (queryText || '').trim();
+    if (!q) {
+      setSearchResults([]);
+      setShowDropdown(false);
+      setSearchMessage('');
+      return;
+    }
 
     setIsSearching(true);
-    setSearchResults([]);
+    setSearchMessage('');
 
     try {
       const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&q=${encodeURIComponent(searchQuery)}&limit=5`,
+        `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&q=${encodeURIComponent(q)}&limit=6`,
         { headers: { 'Accept-Language': 'en' } }
       );
       if (res.ok) {
         const data = await res.json();
-        setSearchResults(data);
-
-        // If results found and direct search, fly to first match
-        if (data.length > 0) {
-          selectSearchResult(data[0]);
+        const items = Array.isArray(data) ? data : [];
+        setSearchResults(items);
+        setShowDropdown(items.length > 0 || openEvenIfEmpty);
+        if (items.length === 0 && openEvenIfEmpty) {
+          setSearchMessage('No matching locations found. Try adding city or landmark.');
         }
+      } else if (openEvenIfEmpty) {
+        setShowDropdown(true);
+        setSearchMessage('Location search service returned an error. Please try again.');
       }
-    } catch (err) {
-      console.warn('Location search failed:', err);
+    } catch {
+      if (openEvenIfEmpty) {
+        setShowDropdown(true);
+        setSearchMessage('Unable to reach location search service. You can still click or drag the map marker.');
+      }
     } finally {
       setIsSearching(false);
     }
   };
 
+  const handleInputChange = (value) => {
+    setSearchQuery(value);
+    setSearchMessage('');
+    if (searchDebounceRef.current) {
+      clearTimeout(searchDebounceRef.current);
+    }
+    if (!value.trim() || value.trim().length < 3) {
+      setSearchResults([]);
+      setShowDropdown(false);
+      return;
+    }
+    searchDebounceRef.current = setTimeout(() => {
+      performSearch(value, false);
+    }, 350);
+  };
+
+  const handleSearchTrigger = (e) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    if (searchDebounceRef.current) {
+      clearTimeout(searchDebounceRef.current);
+    }
+    performSearch(searchQuery, true);
+  };
+
   const selectSearchResult = (item) => {
     const lat = parseFloat(item.lat);
     const lng = parseFloat(item.lon);
-    if (!isNaN(lat) && !isNaN(lng) && mapInstanceRef.current && markerRef.current) {
-      mapInstanceRef.current.flyTo([lat, lng], 16, { duration: 1.2 });
+    if (!Number.isNaN(lat) && !Number.isNaN(lng) && mapInstanceRef.current && markerRef.current) {
+      mapInstanceRef.current.flyTo([lat, lng], 16, { duration: 1.0 });
       markerRef.current.setLatLng([lat, lng]);
+      markerRef.current.setPopupContent(
+        `<strong>${item.display_name?.split(',')[0] || 'Selected Location'}</strong><br/>Lat: ${lat.toFixed(5)}, Lng: ${lng.toFixed(5)}`
+      );
       setCurrentCoords({ lat, lng });
       setSearchResults([]);
+      setShowDropdown(false);
+      setSearchMessage('');
       setSearchQuery(item.display_name?.split(',').slice(0, 3).join(',') || searchQuery);
 
-      // Auto-populate from address details
       const addr = item.address || {};
       const streetParts = [
         addr.house_number,
-        addr.road || addr.street || addr.residential || addr.neighbourhood
+        addr.road || addr.street || addr.residential || addr.neighbourhood || addr.suburb
       ].filter(Boolean);
 
-      const newAddress = streetParts.length > 0 ? streetParts.join(' ') : (item.display_name?.split(',')[0] || '');
+      const newAddress =
+        streetParts.length > 0 ? streetParts.join(' ') : item.display_name?.split(',')[0] || '';
       const newCity = addr.city || addr.town || addr.municipality || addr.suburb || addr.county || '';
       const newState = addr.state || addr.province || '';
       const newZip = addr.postcode || '';
-      const newCountry = addr.country || 'India';
-      const mapUrl = `https://www.google.com/maps?q=${lat},${lng}`;
+      const newCountry = addr.country || '';
 
       onLocationSelect({
         latitude: Number(lat.toFixed(6)),
@@ -251,40 +323,49 @@ export default function InteractiveLocationPicker({
         state: newState,
         zip: newZip,
         country: newCountry,
-        mapLink: mapUrl
+        mapLink: `https://www.google.com/maps?q=${lat},${lng}`
       });
     }
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', width: '100%' }}>
-      {/* Top Search Controls Bar */}
-      <div style={{ position: 'relative', width: '100%' }}>
-        <form onSubmit={handleSearch} style={{ display: 'flex', gap: '0.5rem' }}>
+      {/* Top Search Controls Bar (never nested <form> so outer modal form is never submitted) */}
+      <div ref={searchWrapperRef} style={{ position: 'relative', width: '100%' }}>
+        <div style={{ display: 'flex', gap: '0.5rem' }}>
           <div className="search-wrapper" style={{ flex: 1, position: 'relative' }}>
             <MapPin size={16} className="search-icon" color="#2563EB" />
             <input
               type="text"
               className="form-input search-input"
-              placeholder="Search property address, neighborhood, landmark, or city..."
+              placeholder="Search property address, area, landmark, or city"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => handleInputChange(e.target.value)}
+              onFocus={() => {
+                if (searchResults.length > 0) setShowDropdown(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  handleSearchTrigger(e);
+                }
+              }}
               style={{ width: '100%', paddingLeft: '2.4rem' }}
             />
           </div>
           <button
-            type="submit"
-            className="btn btn-secondary btn-sm"
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={handleSearchTrigger}
             disabled={isSearching}
-            style={{ fontWeight: 600, minWidth: '90px' }}
+            style={{ fontWeight: 600, minWidth: '96px', height: '38px' }}
           >
             {isSearching ? <Loader2 size={14} className="spin" /> : <Search size={14} />}
-            {isSearching ? 'Searching' : 'Search'}
+            {isSearching ? 'Searching...' : 'Search'}
           </button>
-        </form>
+        </div>
 
         {/* Search Results Dropdown */}
-        {searchResults.length > 1 && (
+        {showDropdown && (searchResults.length > 0 || searchMessage) && (
           <div
             style={{
               position: 'absolute',
@@ -297,33 +378,44 @@ export default function InteractiveLocationPicker({
               border: '1px solid var(--border-color)',
               boxShadow: 'var(--shadow-lg)',
               marginTop: '0.35rem',
-              maxHeight: '220px',
+              maxHeight: '240px',
               overflowY: 'auto'
             }}
           >
-            {searchResults.map((item, idx) => (
-              <div
-                key={idx}
-                onClick={() => selectSearchResult(item)}
-                style={{
-                  padding: '0.65rem 0.85rem',
-                  fontSize: '0.8125rem',
-                  color: 'var(--text-main)',
-                  cursor: 'pointer',
-                  borderBottom: idx < searchResults.length - 1 ? '1px solid #F1F5F9' : 'none',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem'
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#EFF6FF')}
-                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-              >
-                <Navigation size={13} color="#2563EB" />
-                <span style={{ textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-                  {item.display_name}
-                </span>
+            {searchResults.length === 0 ? (
+              <div style={{ padding: '0.75rem 0.9rem', fontSize: '0.8125rem', color: 'var(--text-secondary)' }}>
+                {searchMessage}
               </div>
-            ))}
+            ) : (
+              searchResults.map((item, idx) => (
+                <button
+                  key={`${item.place_id || idx}`}
+                  type="button"
+                  onClick={() => selectSearchResult(item)}
+                  style={{
+                    width: '100%',
+                    textAlign: 'left',
+                    background: 'transparent',
+                    border: 'none',
+                    padding: '0.65rem 0.85rem',
+                    fontSize: '0.8125rem',
+                    color: 'var(--text-main)',
+                    cursor: 'pointer',
+                    borderBottom: idx < searchResults.length - 1 ? '1px solid var(--border-light)' : 'none',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.55rem'
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--light-blue)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                >
+                  <Navigation size={14} color="#2563EB" style={{ flexShrink: 0 }} />
+                  <span style={{ textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
+                    {item.display_name}
+                  </span>
+                </button>
+              ))
+            )}
           </div>
         )}
       </div>
@@ -342,7 +434,6 @@ export default function InteractiveLocationPicker({
       >
         <div ref={mapContainerRef} style={{ width: '100%', height: '100%', zIndex: 1 }} />
 
-        {/* Geocoding Loading Indicator Overlay */}
         {isGeocoding && (
           <div
             style={{
@@ -367,49 +458,29 @@ export default function InteractiveLocationPicker({
           </div>
         )}
 
-        {/* Coordinates Status Pill on bottom right */}
-        <div
-          style={{
-            position: 'absolute',
-            bottom: '10px',
-            right: '10px',
-            zIndex: 999,
-            backgroundColor: 'rgba(15, 23, 42, 0.82)',
-            backdropFilter: 'blur(6px)',
-            color: '#FFFFFF',
-            padding: '0.3rem 0.65rem',
-            borderRadius: 'var(--radius-md)',
-            fontSize: '0.7rem',
-            fontFamily: 'monospace',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.35rem'
-          }}
-        >
-          <MapPin size={12} color="#93C5FD" />
-          Lat: {currentCoords.lat.toFixed(5)}, Lng: {currentCoords.lng.toFixed(5)}
-        </div>
-      </div>
-
-      {/* Helper info banner */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          fontSize: '0.75rem',
-          color: 'var(--text-muted)',
-          padding: '0.35rem 0.5rem',
-          backgroundColor: 'var(--bg-subtle)',
-          borderRadius: 'var(--radius-sm)'
-        }}
-      >
-        <span>
-          💡 <strong>Tip:</strong> Click anywhere on the map or drag the blue pin to pinpoint the exact property boundary. Address fields will automatically update.
-        </span>
-        <span style={{ fontSize: '0.7rem', color: '#64748B' }}>
-          OpenStreetMap tiles (API key optional)
-        </span>
+        {currentCoords && (
+          <div
+            style={{
+              position: 'absolute',
+              bottom: '10px',
+              right: '10px',
+              zIndex: 999,
+              backgroundColor: 'rgba(15, 23, 42, 0.82)',
+              backdropFilter: 'blur(6px)',
+              color: '#FFFFFF',
+              padding: '0.3rem 0.65rem',
+              borderRadius: 'var(--radius-md)',
+              fontSize: '0.7rem',
+              fontFamily: 'monospace',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.35rem'
+            }}
+          >
+            <MapPin size={12} color="#93C5FD" />
+            Lat: {currentCoords.lat.toFixed(5)}, Lng: {currentCoords.lng.toFixed(5)}
+          </div>
+        )}
       </div>
     </div>
   );

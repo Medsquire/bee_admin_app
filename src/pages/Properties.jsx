@@ -8,6 +8,7 @@ import PropertyBreadcrumbs from '../components/properties/PropertyBreadcrumbs';
 import MaintenanceList from '../components/properties/MaintenanceList';
 import EmptyState from '../components/common/EmptyState';
 import { useApp } from '../context/AppContext';
+import { resolveFileUrl } from '../services/adminApi';
 import {
   Building2,
   Wrench,
@@ -56,16 +57,27 @@ export default function Properties() {
     return currentBlock?.floors.find((f) => f.id === selectedFloorId) || null;
   }, [currentBlock, selectedFloorId]);
 
-  // Filtered apartments list
+  const draftCount = useMemo(
+    () => apartments.filter((apt) => apt.status === 'Draft').length,
+    [apartments]
+  );
+
+  // Filtered apartments list (exclude Draft records from active ALL view)
   const filteredApartments = useMemo(() => {
     return apartments.filter((apt) => {
-      if (statusFilter !== 'ALL' && apt.status !== statusFilter) return false;
+      if (statusFilter === 'Draft') {
+        if (apt.status !== 'Draft') return false;
+      } else if (statusFilter === 'ALL') {
+        if (apt.status === 'Draft') return false;
+      } else if (apt.status !== statusFilter) {
+        return false;
+      }
       if (apartmentSearch.trim()) {
         const q = apartmentSearch.toLowerCase();
         return (
-          apt.name.toLowerCase().includes(q) ||
-          apt.address.toLowerCase().includes(q) ||
-          apt.city.toLowerCase().includes(q) ||
+          (apt.name || '').toLowerCase().includes(q) ||
+          (apt.address || '').toLowerCase().includes(q) ||
+          (apt.city || '').toLowerCase().includes(q) ||
           (apt.code && apt.code.toLowerCase().includes(q))
         );
       }
@@ -113,7 +125,7 @@ export default function Properties() {
             <div style={{ width: '180px' }}>
               <select
                 className="form-select"
-                value={statusFilter}
+                value={statusFilter === 'Draft' ? 'ALL' : statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
               >
                 <option value="ALL">All Property Statuses</option>
@@ -123,6 +135,15 @@ export default function Properties() {
                 <option value="Under Inspection">Under Inspection</option>
               </select>
             </div>
+
+            <button
+              type="button"
+              className={statusFilter === 'Draft' ? 'btn btn-primary' : 'btn btn-secondary'}
+              onClick={() => setStatusFilter(statusFilter === 'Draft' ? 'ALL' : 'Draft')}
+              style={{ fontWeight: 600 }}
+            >
+              Drafts ({draftCount})
+            </button>
 
             {/* Prominent Add Property Button strictly matching PRD Section 4.A */}
             <button
@@ -263,6 +284,45 @@ export default function Properties() {
                   actionLabel="+ Add Block"
                   onAction={() => setAddBlockModal({ isOpen: true, apartmentId: currentApartment.id })}
                 />
+              ) : currentApartment.hasMultipleApartments && (currentApartment.apartments || []).length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+                  {currentApartment.apartments.map((apGroup) => {
+                    const apBlocks = currentApartment.blocks.filter(
+                      (b) => b.apartmentId === apGroup.id || (apGroup.code && b.apartmentCode === apGroup.code)
+                    );
+                    return (
+                      <div key={apGroup.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <Building2 size={16} style={{ color: 'var(--primary-blue)' }} />
+                          <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
+                            {apGroup.name} {apGroup.code ? `(${apGroup.code})` : ''}
+                          </h3>
+                          <span className="badge badge-blue">{apBlocks.length} Towers</span>
+                        </div>
+                        {apBlocks.length === 0 ? (
+                          <div className="text-xs text-muted">No towers assigned under this apartment yet.</div>
+                        ) : (
+                          <div
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                              gap: '1.25rem'
+                            }}
+                          >
+                            {apBlocks.map((block) => (
+                              <BlockCard
+                                key={block.id}
+                                block={block}
+                                apartmentId={currentApartment.id}
+                                onSelect={(id) => selectBlock(id)}
+                              />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               ) : (
                 <div
                   style={{
@@ -539,7 +599,14 @@ export default function Properties() {
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
-                    onClick={() => addToast(`Opening preview for "${doc.name}"...`)}
+                    onClick={() => {
+                      const url = resolveFileUrl(doc.rawFileUrl || doc.fileUrl || '');
+                      if (url) {
+                        window.open(url, '_blank', 'noopener,noreferrer');
+                      } else {
+                        setPropertyDocumentsModal({ isOpen: true, propertyId: currentApartment.id });
+                      }
+                    }}
                   >
                     <Eye size={13} />
                     Preview
@@ -547,7 +614,19 @@ export default function Properties() {
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    onClick={() => addToast(`Downloading "${doc.fileName}"...`)}
+                    onClick={() => {
+                      const url = resolveFileUrl(doc.rawFileUrl || doc.fileUrl || '');
+                      if (url) {
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = doc.fileName || doc.name || 'document';
+                        a.target = '_blank';
+                        a.rel = 'noopener noreferrer';
+                        a.click();
+                      } else {
+                        addToast(`No downloadable file attached to "${doc.name}".`, 'info');
+                      }
+                    }}
                   >
                     <Download size={13} />
                     Download

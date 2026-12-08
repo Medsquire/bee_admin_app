@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import Modal from '../common/Modal';
 import { useApp } from '../../context/AppContext';
+import adminApi, { resolveFileUrl, unresolveFileUrl } from '../../services/adminApi';
 import { PROPERTY_DOCUMENT_CATEGORIES } from '../../data/constants';
 import {
   FileText,
@@ -28,12 +29,17 @@ export default function PropertyDocumentsModal() {
 
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('ALL');
   const [isUploading, setIsUploading] = useState(false);
+  const [isUploadingFile, setIsUploadingFile] = useState(false);
   const [previewDoc, setPreviewDoc] = useState(null);
 
   const [uploadForm, setUploadForm] = useState({
     name: '',
-    category: 'Master Plan',
+    category: '',
     fileName: '',
+    rawFileUrl: '',
+    fileSize: '',
+    fileSizeBytes: 0,
+    fileType: '',
     description: ''
   });
 
@@ -48,29 +54,76 @@ export default function PropertyDocumentsModal() {
     return true;
   });
 
-  const handleUploadSubmit = (e) => {
+  const handleMultiFileDirectUpload = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    setIsUploadingFile(true);
+    try {
+      for (const file of files) {
+        const res = await adminApi.uploadFile(file);
+        if (res?.url) {
+          await addPropertyDocument(apartment.id, {
+            name: res.fileName || file.name,
+            category: uploadForm.category || PROPERTY_DOCUMENT_CATEGORIES[0],
+            fileName: res.fileName || file.name,
+            fileUrl: unresolveFileUrl(res.url),
+            fileSize: res.fileSizeFormatted || `${Math.max(1, Math.round(file.size / 1024))} KB`,
+            fileSizeBytes: res.fileSizeBytes || file.size || 0,
+            fileType: res.fileType || file.type || 'Document',
+            description: uploadForm.description || ''
+          });
+        }
+      }
+      setIsUploading(false);
+    } catch (err) {
+      addToast(err.message || 'Document upload failed.', 'error');
+    } finally {
+      setIsUploadingFile(false);
+    }
+  };
+
+  const handleUploadSubmit = async (e) => {
     e.preventDefault();
     if (!uploadForm.name.trim()) return;
 
-    addPropertyDocument(apartment.id, {
+    await addPropertyDocument(apartment.id, {
       name: uploadForm.name,
-      category: uploadForm.category,
+      category: uploadForm.category || PROPERTY_DOCUMENT_CATEGORIES[0],
       fileName: uploadForm.fileName || `${uploadForm.name.toLowerCase().replace(/\s+/g, '_')}.pdf`,
-      description: uploadForm.description || 'Verified property document.',
-      fileSize: '3.2 MB'
+      fileUrl: uploadForm.rawFileUrl || '',
+      fileSize: uploadForm.fileSize || '—',
+      fileSizeBytes: uploadForm.fileSizeBytes || 0,
+      fileType: uploadForm.fileType || 'application/pdf',
+      description: uploadForm.description || ''
     });
 
     setUploadForm({
       name: '',
-      category: 'Master Plan',
+      category: '',
       fileName: '',
+      rawFileUrl: '',
+      fileSize: '',
+      fileSizeBytes: 0,
+      fileType: '',
       description: ''
     });
     setIsUploading(false);
   };
 
   const handleSimulateDownload = (doc) => {
-    addToast(`Downloading document "${doc.name}" (${doc.fileName})...`);
+    const url = resolveFileUrl(doc.rawFileUrl || doc.fileUrl || '');
+    if (url) {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = doc.fileName || doc.name || 'document';
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.click();
+    } else {
+      addToast(`No file URL attached to "${doc.name}".`, 'info');
+    }
   };
 
   return (
@@ -134,8 +187,25 @@ export default function PropertyDocumentsModal() {
               gap: '0.75rem'
             }}
           >
-            <div style={{ fontWeight: 700, fontSize: '0.875rem', color: 'var(--dark-navy)' }}>
-              Upload New Property Document
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div style={{ fontWeight: 700, fontSize: '0.875rem', color: 'var(--dark-navy)' }}>
+                Upload New Property Document(s)
+              </div>
+              <label
+                className="btn btn-primary btn-sm"
+                style={{ cursor: isUploadingFile ? 'wait' : 'pointer', opacity: isUploadingFile ? 0.7 : 1 }}
+              >
+                <Upload size={14} />
+                {isUploadingFile ? 'Uploading...' : 'Select Files to Upload'}
+                <input
+                  type="file"
+                  multiple
+                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.csv,.txt"
+                  disabled={isUploadingFile}
+                  onChange={handleMultiFileDirectUpload}
+                  style={{ display: 'none' }}
+                />
+              </label>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem' }}>
@@ -144,7 +214,7 @@ export default function PropertyDocumentsModal() {
                 <input
                   type="text"
                   className="form-input"
-                  placeholder="e.g. Master Site Clearance NOC"
+                  placeholder="Enter document title"
                   value={uploadForm.name}
                   onChange={(e) => setUploadForm({ ...uploadForm, name: e.target.value })}
                   required
@@ -158,6 +228,7 @@ export default function PropertyDocumentsModal() {
                   value={uploadForm.category}
                   onChange={(e) => setUploadForm({ ...uploadForm, category: e.target.value })}
                 >
+                  <option value="">Select Document Category</option>
                   {PROPERTY_DOCUMENT_CATEGORIES.map((cat) => (
                     <option key={cat} value={cat}>{cat}</option>
                   ))}
@@ -169,7 +240,7 @@ export default function PropertyDocumentsModal() {
                 <input
                   type="text"
                   className="form-input"
-                  placeholder="e.g. site_clearance.pdf"
+                  placeholder="Enter file name"
                   value={uploadForm.fileName}
                   onChange={(e) => setUploadForm({ ...uploadForm, fileName: e.target.value })}
                 />
@@ -181,7 +252,7 @@ export default function PropertyDocumentsModal() {
               <input
                 type="text"
                 className="form-input"
-                placeholder="Brief summary of document purpose..."
+                placeholder="Enter brief document description"
                 value={uploadForm.description}
                 onChange={(e) => setUploadForm({ ...uploadForm, description: e.target.value })}
               />
@@ -190,7 +261,7 @@ export default function PropertyDocumentsModal() {
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
+                className="btn btn-cancel btn-sm"
                 onClick={() => setIsUploading(false)}
               >
                 Cancel
@@ -348,7 +419,14 @@ export default function PropertyDocumentsModal() {
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
-                    onClick={() => setPreviewDoc(doc)}
+                    onClick={() => {
+                      const url = resolveFileUrl(doc.rawFileUrl || doc.fileUrl || '');
+                      if (url) {
+                        window.open(url, '_blank', 'noopener,noreferrer');
+                      } else {
+                        setPreviewDoc(doc);
+                      }
+                    }}
                     title="Preview Document"
                   >
                     <Eye size={15} />

@@ -90,6 +90,9 @@ export default function StatusBadge({ status }) {
   } else if (normalized === 'under expansion' || normalized === 'under inspection') {
     badgeClass = 'badge-blue';
     label = status;
+  } else if (normalized === 'draft') {
+    badgeClass = 'badge-slate';
+    label = 'Draft';
   }
 
   return (

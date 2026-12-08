@@ -29,7 +29,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' })
     size === 'sm' ? 'modal-dialog-sm' : '';
 
   return (
-    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
+    <div className="modal-backdrop" role="dialog" aria-modal="true">
       <div
         className={`modal-dialog ${maxWidthClass}`}
         onClick={(e) => e.stopPropagation()}
