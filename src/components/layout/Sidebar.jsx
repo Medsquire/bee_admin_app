@@ -37,7 +37,9 @@ export default function Sidebar() {
 
   const userInitials = currentUser?.initials || 'AD';
   const userName = currentUser?.name || 'System Administrator';
-  const userSubtitle = currentUser?.role || currentUser?.email || 'Super Admin';
+  const userEmail = currentUser?.email || 'admin@beeproperty.com';
+  const userRole = currentUser?.role || 'Super Admin';
+  const roleBadge = userRole.toLowerCase().includes('admin') ? 'ADMIN' : userRole.toUpperCase();
 
   return (
     <>
@@ -89,7 +91,7 @@ export default function Sidebar() {
         {/* Navigation List */}
         <nav className="sidebar-nav">
           <div className="sidebar-section-label">
-            Management
+            Navigation
           </div>
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -114,11 +116,13 @@ export default function Sidebar() {
                 <span className="nav-item-label" style={{ flex: 1, textAlign: 'left' }}>
                   {item.label}
                 </span>
-                {item.badge !== null && (
+                {item.badge !== null ? (
                   <span className={`nav-item-badge ${isActive ? 'active' : ''}`}>
                     {item.badge}
                   </span>
-                )}
+                ) : isActive ? (
+                  <span className="nav-item-dot" aria-hidden="true" />
+                ) : null}
               </button>
             );
           })}
@@ -144,6 +148,7 @@ export default function Sidebar() {
             <span className="nav-item-label" style={{ flex: 1, textAlign: 'left' }}>
               Settings
             </span>
+            {activePage === 'settings' && <span className="nav-item-dot" aria-hidden="true" />}
           </button>
 
           {/* Profile Card */}
@@ -153,8 +158,11 @@ export default function Sidebar() {
             </div>
             <div style={{ minWidth: 0, flex: 1 }}>
               <div className="sidebar-profile-name">{userName}</div>
-              <div className="sidebar-profile-role">{userSubtitle}</div>
+              <div className="sidebar-profile-email" title={userEmail}>{userEmail}</div>
             </div>
+            <span className="sidebar-profile-badge" title={userRole}>
+              {roleBadge}
+            </span>
           </div>
 
           {/* Logout Button */}

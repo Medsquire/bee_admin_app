@@ -563,6 +563,7 @@ function TowerCreatorAndList({
                         <input
                           type="text"
                           className="form-input"
+                          placeholder="Enter tower name"
                           value={blk.name || ''}
                           onChange={(e) => onUpdateBlock(blk.id, { name: e.target.value })}
                         />
@@ -572,6 +573,7 @@ function TowerCreatorAndList({
                         <input
                           type="text"
                           className="form-input"
+                          placeholder="Enter tower code"
                           value={blk.code || ''}
                           onChange={(e) => onUpdateBlock(blk.id, { code: e.target.value })}
                         />
@@ -583,6 +585,7 @@ function TowerCreatorAndList({
                           min="1"
                           max="100"
                           className="form-input"
+                          placeholder="Enter floors count"
                           value={blk.floorsCount ?? blk.floors?.length ?? ''}
                           onChange={(e) =>
                             onUpdateBlock(blk.id, { floorsCount: e.target.value })
@@ -596,6 +599,7 @@ function TowerCreatorAndList({
                           min="1"
                           max="50"
                           className="form-input"
+                          placeholder="Enter flats per floor"
                           value={blk.flatsPerFloor ?? blk.floors?.[0]?.flats?.length ?? ''}
                           onChange={(e) =>
                             onUpdateBlock(blk.id, { flatsPerFloor: e.target.value })
@@ -920,6 +924,7 @@ export default function PropertyFormModal() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (stepIndex < STEPS.length - 1) return;
     const validationErr = validateForSubmit();
     if (validationErr) {
       setStepIndex(validationErr.step);
@@ -1282,20 +1287,20 @@ export default function PropertyFormModal() {
 
                   <div>
                     <label className="form-label">Total Land Area</label>
-                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                       <input
                         type="number"
                         step="any"
                         min="0"
                         className="form-input"
-                        style={{ flex: 1 }}
+                        style={{ flex: '1 1 120px', minWidth: 0 }}
                         placeholder="Enter area"
                         value={formData.landAreaValue}
                         onChange={(e) => updateForm({ landAreaValue: e.target.value })}
                       />
                       <select
                         className="form-select"
-                        style={{ width: '190px', flexShrink: 0 }}
+                        style={{ flex: '1 1 170px', minWidth: 0 }}
                         value={formData.landAreaUnit}
                         onChange={(e) => updateForm({ landAreaUnit: e.target.value })}
                         aria-label="Land area unit"
@@ -1440,6 +1445,7 @@ export default function PropertyFormModal() {
                     latitude={formData.latitude}
                     longitude={formData.longitude}
                     onLocationSelect={(loc) => {
+                      const fromSearch = loc.source === 'search';
                       updateForm((prev) => ({
                         ...prev,
                         latitude:
@@ -1451,11 +1457,11 @@ export default function PropertyFormModal() {
                             ? String(loc.longitude)
                             : prev.longitude,
                         mapLink: loc.mapLink || prev.mapLink,
-                        address: prev.address || loc.address || '',
-                        city: prev.city || loc.city || '',
-                        state: prev.state || loc.state || '',
-                        zip: prev.zip || loc.zip || '',
-                        country: prev.country || loc.country || ''
+                        address: fromSearch ? (loc.address || prev.address) : (prev.address || loc.address || ''),
+                        city: fromSearch ? (loc.city || prev.city) : (prev.city || loc.city || ''),
+                        state: fromSearch ? (loc.state || prev.state) : (prev.state || loc.state || ''),
+                        zip: fromSearch ? (loc.zip || prev.zip) : (prev.zip || loc.zip || ''),
+                        country: fromSearch ? (loc.country || prev.country) : (prev.country || loc.country || '')
                       }));
                     }}
                   />
@@ -2146,6 +2152,7 @@ export default function PropertyFormModal() {
 
               {!isFinalStep ? (
                 <button
+                  key="btn-next-step"
                   type="button"
                   className="btn btn-primary"
                   onClick={() => {
@@ -2158,6 +2165,7 @@ export default function PropertyFormModal() {
                 </button>
               ) : (
                 <button
+                  key="btn-submit-property"
                   type="submit"
                   className="btn btn-primary"
                   disabled={isSaving || isUploadingImages || isUploadingDocs}

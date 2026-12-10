@@ -316,6 +316,7 @@ export default function InteractiveLocationPicker({
       const newCountry = addr.country || '';
 
       onLocationSelect({
+        source: 'search',
         latitude: Number(lat.toFixed(6)),
         longitude: Number(lng.toFixed(6)),
         address: newAddress,

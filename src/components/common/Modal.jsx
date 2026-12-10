@@ -5,6 +5,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' })
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && isOpen) {
+        if (document.querySelectorAll('.modal-backdrop').length > 1) return;
         e.preventDefault();
         e.stopPropagation();
         if (e.stopImmediatePropagation) e.stopImmediatePropagation();
