@@ -8,6 +8,7 @@ export default function MaintenanceList({ apartmentId = null, blockId = null }) 
   const {
     maintenanceRequests,
     apartments,
+    serviceCategories,
     setMaintenanceDetailModalRequest,
     setNewMaintenanceModalApartmentId
   } = useApp();
@@ -18,20 +19,38 @@ export default function MaintenanceList({ apartmentId = null, blockId = null }) 
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [selectedApartmentFilter, setSelectedApartmentFilter] = useState(apartmentId || 'ALL');
 
-  const categories = [
-    'ALL',
-    'Plumbing',
-    'Electrical repairs',
-    'Lift maintenance',
-    'Gardening and landscaping',
-    'Fountain and water-feature maintenance',
-    'Water pumps',
-    'Cleaning and sanitation',
-    'Painting',
-    'Common-area repairs',
-    'AC and Appliance Repair',
-    'Other facility issues'
-  ];
+  const categories = useMemo(() => {
+    const activeNames = (serviceCategories || [])
+      .filter((c) => c.status === 'Active' || !c.status)
+      .sort((a, b) => Number(a.id || 999) - Number(b.id || 999))
+      .map((c) => c.name)
+      .filter(Boolean);
+    return ['ALL', ...(activeNames.length > 0 ? activeNames : [
+      'Housekeeping and Cleaning',
+      'Security Services',
+      'Facility Management',
+      'Electrical Maintenance',
+      'Plumbing',
+      'HVAC / Air Conditioning',
+      'Fire Safety and Fire Protection Systems',
+      'Lift / Elevator Maintenance',
+      'DG Set / Generator Maintenance',
+      'STP / WTP / Water Treatment',
+      'Landscaping and Gardening',
+      'Pest Control',
+      'Civil Works and Carpentry',
+      'Painting and Waterproofing',
+      'IT, Networking and CCTV',
+      'Access Control and Intercom',
+      'Waste Management',
+      'Swimming Pool Maintenance',
+      'Gym / Clubhouse Equipment Maintenance',
+      'Appliance Repair',
+      'Moving and Relocation',
+      'Property Leasing / Real Estate Services',
+      'Other'
+    ])];
+  }, [serviceCategories]);
 
   const priorities = ['ALL', 'High', 'Medium', 'Low'];
   const statuses = ['ALL', 'Reported', 'Pending Assignment', 'Assigned', 'In Progress', 'Completed'];

@@ -1,12 +1,14 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import Modal from '../common/Modal';
 import { useApp } from '../../context/AppContext';
+import { SERVICE_CATEGORIES } from '../../data/constants';
 
 export default function NewMaintenanceModal() {
   const {
     newMaintenanceModalApartmentId,
     setNewMaintenanceModalApartmentId,
     apartments,
+    serviceCategories,
     createMaintenanceRequest
   } = useApp();
 
@@ -41,19 +43,14 @@ export default function NewMaintenanceModal() {
   const currentBlock = currentApartment?.blocks.find((b) => b.id === formData.blockId);
   const currentFloor = currentBlock?.floors.find((f) => f.id === formData.floorId);
 
-  const categories = [
-    'Plumbing',
-    'Electrical repairs',
-    'Lift maintenance',
-    'Gardening and landscaping',
-    'Fountain and water-feature maintenance',
-    'Water pumps',
-    'Cleaning and sanitation',
-    'Painting',
-    'Common-area repairs',
-    'AC and Appliance Repair',
-    'Other facility issues'
-  ];
+  const categories = useMemo(() => {
+    const activeNames = (serviceCategories || [])
+      .filter((c) => c.status === 'Active' || !c.status)
+      .sort((a, b) => Number(a.id || 999) - Number(b.id || 999))
+      .map((c) => c.name)
+      .filter(Boolean);
+    return activeNames.length > 0 ? activeNames : SERVICE_CATEGORIES;
+  }, [serviceCategories]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
