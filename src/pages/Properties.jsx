@@ -513,6 +513,7 @@ export default function Properties() {
         <MaintenanceList
           apartmentId={currentApartment.id}
           blockId={selectedBlockId}
+          floorId={selectedFloorId}
         />
       )}
 

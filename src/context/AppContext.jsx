@@ -306,10 +306,34 @@ function normalizeAgency(ag, existingAg = null) {
 
 function normalizeMaintenance(ticket, existingTicket = null) {
   if (!ticket) return null;
+  const rawAttachments = Array.isArray(ticket.attachments)
+    ? ticket.attachments
+    : existingTicket?.attachments || [];
+  const attachments = rawAttachments
+    .filter((att) => att && (att.url || att.rawUrl))
+    .map((att, idx) => {
+      const rawUrl = att.rawUrl || att.url || '';
+      return {
+        id: att.id || `att-${idx + 1}`,
+        rawUrl: unresolveFileUrl(rawUrl) || rawUrl,
+        url: resolveFileUrl(rawUrl),
+        fileName: att.fileName || rawUrl.split('/').pop() || `attachment-${idx + 1}`,
+        fileType: att.fileType || '',
+        fileSizeFormatted: att.fileSizeFormatted || ''
+      };
+    });
+
   return {
     ...existingTicket,
     ...ticket,
     apartmentName: ticket.apartmentName || existingTicket?.apartmentName || '',
+    blockName: ticket.blockName ?? existingTicket?.blockName ?? null,
+    floorId: ticket.floorId ?? existingTicket?.floorId ?? null,
+    floorName: ticket.floorName || existingTicket?.floorName || '',
+    locationDescription: ticket.locationDescription ?? existingTicket?.locationDescription ?? '',
+    reportedDate: ticket.reportedDate || existingTicket?.reportedDate || new Date().toISOString().split('T')[0],
+    reportedBy: ticket.reportedBy || existingTicket?.reportedBy || 'Facility Team',
+    attachments,
     assignedPersonnel: Array.isArray(ticket.assignedPersonnel)
       ? ticket.assignedPersonnel
       : existingTicket?.assignedPersonnel || [],
@@ -319,8 +343,7 @@ function normalizeMaintenance(ticket, existingTicket = null) {
     scope:
       ticket.scope ||
       existingTicket?.scope ||
-      (ticket.flatNumber ? 'Flat' : ticket.blockId ? 'Block' : 'Common Area'),
-    reportedBy: ticket.reportedBy || existingTicket?.reportedBy || 'Facility Team'
+      (ticket.flatNumber ? 'Flat' : ticket.floorId ? 'Floor' : ticket.blockId ? 'Block' : 'Common Area')
   };
 }
 
@@ -526,7 +549,13 @@ export function AppProvider({ children }) {
   const [flatDetailModalData, setFlatDetailModalData] = useState(null);
   const [maintenanceDetailModalRequest, setMaintenanceDetailModalRequest] = useState(null);
   const [agencyDetailModalId, setAgencyDetailModalId] = useState(null);
-  const [newMaintenanceModalApartmentId, setNewMaintenanceModalApartmentId] = useState(null);
+  const [newMaintenanceModalApartmentId, _setNewMaintenanceModalApartmentId] = useState(null);
+  const [newMaintenanceModalContext, setNewMaintenanceModalContext] = useState(null);
+
+  const setNewMaintenanceModalApartmentId = useCallback((apartmentId, context = null) => {
+    _setNewMaintenanceModalApartmentId(apartmentId || null);
+    setNewMaintenanceModalContext(apartmentId ? context : null);
+  }, []);
 
   // Toasts Notification State
   const [toasts, setToasts] = useState([]);
@@ -2309,6 +2338,18 @@ export function AppProvider({ children }) {
 
   const createMaintenanceRequest = async (newRequestData) => {
     try {
+      const payloadAttachments = Array.isArray(newRequestData.attachments)
+        ? newRequestData.attachments
+            .filter((att) => att && (att.rawUrl || att.url))
+            .map((att, idx) => ({
+              id: att.id || `att-${idx + 1}`,
+              url: unresolveFileUrl(att.rawUrl || att.url),
+              fileName: att.fileName || 'attachment',
+              fileType: att.fileType || '',
+              fileSizeFormatted: att.fileSizeFormatted || ''
+            }))
+        : [];
+
       const created = await adminApi.createMaintenanceTicket({
         title: newRequestData.title,
         description: newRequestData.description || '',
@@ -2318,27 +2359,49 @@ export function AppProvider({ children }) {
         blockId: newRequestData.blockId || null,
         blockName: newRequestData.blockName || null,
         floorId: newRequestData.floorId || null,
-        flatNumber: newRequestData.flatNumber || null,
+        flatNumber: null,
         locationDescription:
           newRequestData.locationDescription ||
-          [newRequestData.blockName, newRequestData.flatNumber ? `Flat ${newRequestData.flatNumber}` : null]
-            .filter(Boolean)
-            .join(', '),
-        priority: newRequestData.priority || 'Medium'
+          [newRequestData.blockName, newRequestData.floorName].filter(Boolean).join(', '),
+        priority: newRequestData.priority || 'Normal',
+        reportedDate: newRequestData.reportedDate || new Date().toISOString().split('T')[0],
+        reportedBy: newRequestData.reportedBy || currentUser?.name || 'Admin Portal',
+        attachments: payloadAttachments
       });
-      const normalized = normalizeMaintenance(created, newRequestData);
-      if (normalized) {
-        setMaintenanceRequests((prev) => [normalized, ...prev]);
+
+      const normalized = normalizeMaintenance(created, {
+        ...newRequestData,
+        flatNumber: null
+      });
+
+      try {
+        const listRes = await adminApi.getMaintenanceTickets({ pageSize: 100 });
+        const items = Array.isArray(listRes?.items)
+          ? listRes.items
+          : Array.isArray(listRes)
+          ? listRes
+          : [];
+        if (items.length > 0) {
+          setMaintenanceRequests(items.map((item) => normalizeMaintenance(item)));
+        } else if (normalized) {
+          setMaintenanceRequests((prev) => [normalized, ...prev]);
+        }
+      } catch {
+        if (normalized) {
+          setMaintenanceRequests((prev) => [normalized, ...prev]);
+        }
       }
+
       if (newRequestData.apartmentId) {
         await hydratePropertyDetail(newRequestData.apartmentId);
       }
       await refreshDashboardAndActivities();
-      addToast('New maintenance ticket reported successfully.');
-      return normalized;
+      addToast('Maintenance issue reported successfully.');
+      return { success: true, data: normalized };
     } catch (err) {
-      addToast(err.message || 'Failed to create maintenance ticket.', 'error');
-      return null;
+      const errorMessage = err?.message || 'Failed to create maintenance ticket.';
+      addToast(errorMessage, 'error');
+      return { success: false, error: errorMessage };
     }
   };
 
@@ -2610,6 +2673,7 @@ export function AppProvider({ children }) {
     setAgencyDetailModalId,
     newMaintenanceModalApartmentId,
     setNewMaintenanceModalApartmentId,
+    newMaintenanceModalContext,
 
     // Core Property Mutators
     addProperty,

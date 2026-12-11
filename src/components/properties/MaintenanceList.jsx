@@ -2,9 +2,24 @@ import React, { useState, useMemo } from 'react';
 import StatusBadge from '../common/StatusBadge';
 import EmptyState from '../common/EmptyState';
 import { useApp } from '../../context/AppContext';
-import { Search, Plus, Eye } from 'lucide-react';
+import { Search, Plus, Eye, Paperclip } from 'lucide-react';
 
-export default function MaintenanceList({ apartmentId = null, blockId = null }) {
+const STATUS_FILTER_OPTIONS = [
+  { value: 'ALL', label: 'All Statuses', aliases: [] },
+  {
+    value: 'PENDING_APPROVAL',
+    label: 'Pending Approval',
+    aliases: ['pending_approval', 'pending approval', 'pending assignment', 'pending_assignment', 'pending', 'reported']
+  },
+  { value: 'APPROVED', label: 'Approved', aliases: ['approved'] },
+  { value: 'ASSIGNED', label: 'Assigned', aliases: ['assigned'] },
+  { value: 'IN_PROGRESS', label: 'In Progress', aliases: ['in_progress', 'in progress'] },
+  { value: 'RESOLVED', label: 'Resolved', aliases: ['resolved', 'completed'] },
+  { value: 'CLOSED', label: 'Closed', aliases: ['closed'] },
+  { value: 'ON_HOLD', label: 'On Hold', aliases: ['on_hold', 'on hold', 'hold'] }
+];
+
+export default function MaintenanceList({ apartmentId = null, blockId = null, floorId = null }) {
   const {
     maintenanceRequests,
     apartments,
@@ -52,8 +67,16 @@ export default function MaintenanceList({ apartmentId = null, blockId = null }) 
     ])];
   }, [serviceCategories]);
 
-  const priorities = ['ALL', 'High', 'Medium', 'Low'];
-  const statuses = ['ALL', 'Reported', 'Pending Assignment', 'Assigned', 'In Progress', 'Completed'];
+  const priorities = ['ALL', 'Normal', 'High'];
+
+  const resolveFloorName = (req) => {
+    if (req.floorName) return req.floorName;
+    if (!req.floorId) return '';
+    const apt = apartments.find((a) => String(a.id) === String(req.apartmentId));
+    const blk = apt?.blocks?.find((b) => String(b.id) === String(req.blockId));
+    const flr = blk?.floors?.find((f) => String(f.id) === String(req.floorId));
+    return flr?.name || '';
+  };
 
   const filteredRequests = useMemo(() => {
     return maintenanceRequests.filter((req) => {
@@ -69,17 +92,38 @@ export default function MaintenanceList({ apartmentId = null, blockId = null }) 
       if (apartmentId && req.apartmentId !== apartmentId) return false;
       if (!apartmentId && selectedApartmentFilter !== 'ALL' && req.apartmentId !== selectedApartmentFilter) return false;
 
-      // 3. Block filter
+      // 3. Block & Floor filter
       if (blockId && req.blockId !== blockId) return false;
+      if (floorId && req.floorId !== floorId) return false;
 
       // 4. Category filter
       if (selectedCategory !== 'ALL' && req.category !== selectedCategory) return false;
 
       // 5. Priority filter
-      if (selectedPriority !== 'ALL' && req.priority !== selectedPriority) return false;
+      if (
+        selectedPriority !== 'ALL' &&
+        String(req.priority || '').trim().toLowerCase() !== selectedPriority.toLowerCase()
+      ) {
+        return false;
+      }
 
       // 6. Status filter
-      if (selectedStatus !== 'ALL' && req.status !== selectedStatus) return false;
+      if (selectedStatus !== 'ALL') {
+        const option = STATUS_FILTER_OPTIONS.find((opt) => opt.value === selectedStatus);
+        const normalizedReqStatus = String(req.status || '')
+          .trim()
+          .toLowerCase()
+          .replace(/[-]+/g, ' ');
+        const normalizedUnderscore = normalizedReqStatus.replace(/\s+/g, '_');
+        if (option) {
+          const matched = option.aliases.some(
+            (alias) => normalizedReqStatus === alias || normalizedUnderscore === alias
+          );
+          if (!matched) return false;
+        } else if (req.status !== selectedStatus) {
+          return false;
+        }
+      }
 
       // 7. Search text
       if (search.trim()) {
@@ -89,7 +133,8 @@ export default function MaintenanceList({ apartmentId = null, blockId = null }) 
         const matchesAgency = req.assignedAgencyName?.toLowerCase().includes(q);
         const matchesLocation =
           req.apartmentName.toLowerCase().includes(q) ||
-          (req.blockName && req.blockName.toLowerCase().includes(q));
+          (req.blockName && req.blockName.toLowerCase().includes(q)) ||
+          (req.locationDescription && req.locationDescription.toLowerCase().includes(q));
         if (!matchesTitle && !matchesDesc && !matchesAgency && !matchesLocation) return false;
       }
 
@@ -99,6 +144,7 @@ export default function MaintenanceList({ apartmentId = null, blockId = null }) 
     maintenanceRequests,
     apartmentId,
     blockId,
+    floorId,
     selectedApartmentFilter,
     selectedCategory,
     selectedPriority,
@@ -138,7 +184,12 @@ export default function MaintenanceList({ apartmentId = null, blockId = null }) 
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => setNewMaintenanceModalApartmentId(apartmentId || apartments[0]?.id)}
+            onClick={() =>
+              setNewMaintenanceModalApartmentId(apartmentId || apartments[0]?.id, {
+                blockId,
+                floorId
+              })
+            }
           >
             <Plus size={16} />
             Report Issue
@@ -186,7 +237,7 @@ export default function MaintenanceList({ apartmentId = null, blockId = null }) 
             >
               {priorities.map((p) => (
                 <option key={p} value={p}>
-                  {p === 'ALL' ? 'All Priorities' : `${p} Priority`}
+                  {p === 'ALL' ? 'All Priorities' : p}
                 </option>
               ))}
             </select>
@@ -198,9 +249,9 @@ export default function MaintenanceList({ apartmentId = null, blockId = null }) 
               value={selectedStatus}
               onChange={(e) => setSelectedStatus(e.target.value)}
             >
-              {statuses.map((s) => (
-                <option key={s} value={s}>
-                  {s === 'ALL' ? 'All Statuses' : s}
+              {STATUS_FILTER_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
             </select>
@@ -269,8 +320,14 @@ export default function MaintenanceList({ apartmentId = null, blockId = null }) 
                     >
                       {req.title}
                     </div>
-                    <div className="text-xs text-muted" style={{ marginTop: '0.2rem' }}>
-                      {req.category}
+                    <div className="text-xs text-muted" style={{ marginTop: '0.2rem', display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <span>{req.category}</span>
+                      {req.attachments && req.attachments.length > 0 && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', color: 'var(--primary-blue)', fontWeight: 600 }}>
+                          <Paperclip size={11} />
+                          {req.attachments.length}
+                        </span>
+                      )}
                     </div>
                   </td>
 
@@ -281,8 +338,13 @@ export default function MaintenanceList({ apartmentId = null, blockId = null }) 
                     </div>
                     <div className="text-xs text-muted">
                       {req.blockName || 'Community Common Area'}
-                      {req.floorName ? ` • ${req.floorName}` : ''}
+                      {resolveFloorName(req) ? ` • ${resolveFloorName(req)}` : ''}
                     </div>
+                    {req.locationDescription && (
+                      <div className="text-xs" style={{ color: 'var(--text-secondary)', marginTop: '0.125rem' }}>
+                        {req.locationDescription}
+                      </div>
+                    )}
                   </td>
 
                   {/* Priority */}

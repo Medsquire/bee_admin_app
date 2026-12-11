@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import Modal from '../common/Modal';
 import StatusBadge from '../common/StatusBadge';
 import { useApp } from '../../context/AppContext';
+import { resolveFileUrl } from '../../services/adminApi';
 import {
   Wrench,
   MessageSquare,
@@ -12,8 +13,7 @@ import {
   Building2,
   Layers,
   FileText,
-  Image as ImageIcon,
-  CheckCircle2
+  ExternalLink
 } from 'lucide-react';
 
 const FEEDBACK_PRESETS = [
@@ -29,6 +29,7 @@ export default function MaintenanceDetailModal() {
     maintenanceDetailModalRequest,
     setMaintenanceDetailModalRequest,
     addMaintenanceFeedback,
+    apartments,
     currentUser
   } = useApp();
 
@@ -38,6 +39,14 @@ export default function MaintenanceDetailModal() {
   if (!maintenanceDetailModalRequest) return null;
 
   const req = maintenanceDetailModalRequest;
+  const resolvedFloorName =
+    req.floorName ||
+    apartments
+      ?.find((a) => String(a.id) === String(req.apartmentId))
+      ?.blocks?.find((b) => String(b.id) === String(req.blockId))
+      ?.floors?.find((f) => String(f.id) === String(req.floorId))?.name ||
+    '';
+  const attachments = Array.isArray(req.attachments) ? req.attachments : [];
 
   const handleSendFeedback = (e) => {
     e.preventDefault();
@@ -128,8 +137,13 @@ export default function MaintenanceDetailModal() {
             </span>
             <div style={{ fontWeight: 700, color: 'var(--dark-navy)', marginTop: '0.2rem' }}>
               {req.blockName || 'Community Common Grounds'}
-              {req.floorName ? ` (${req.floorName})` : ''}
+              {resolvedFloorName ? ` (${resolvedFloorName})` : ''}
             </div>
+            {req.locationDescription && (
+              <div className="text-xs text-muted" style={{ marginTop: '0.2rem' }}>
+                {req.locationDescription}
+              </div>
+            )}
           </div>
 
           <div>
@@ -236,52 +250,72 @@ export default function MaintenanceDetailModal() {
             <span className="text-xs font-semibold text-muted" style={{ letterSpacing: '0.04em', textTransform: 'uppercase' }}>
               Site Attachments & Inspection Records
             </span>
-            <span className="text-xs text-muted">2 Files</span>
+            <span className="text-xs text-muted">
+              {attachments.length} {attachments.length === 1 ? 'File' : 'Files'}
+            </span>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.625rem' }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.625rem',
-                padding: '0.5rem 0.75rem',
-                backgroundColor: 'var(--bg-card)',
-                borderRadius: 'var(--radius-sm)',
-                border: '1px solid var(--border-color)',
-                fontSize: '0.8125rem'
-              }}
-            >
-              <ImageIcon size={18} color="var(--primary-blue)" />
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontWeight: 600, color: 'var(--dark-navy)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  site-photo-log-01.jpg
-                </div>
-                <div className="text-xs text-muted">Inspection Photo • 2.4 MB</div>
-              </div>
+          {attachments.length === 0 ? (
+            <div className="text-xs text-muted" style={{ fontStyle: 'italic' }}>
+              No photos or attachments uploaded for this work order.
             </div>
-
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.625rem',
-                padding: '0.5rem 0.75rem',
-                backgroundColor: 'var(--bg-card)',
-                borderRadius: 'var(--radius-sm)',
-                border: '1px solid var(--border-color)',
-                fontSize: '0.8125rem'
-              }}
-            >
-              <FileText size={18} color="var(--primary-blue)" />
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontWeight: 600, color: 'var(--dark-navy)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  facility-schematic-drawing.pdf
-                </div>
-                <div className="text-xs text-muted">Structural Drawing • 1.1 MB</div>
-              </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.625rem' }}>
+              {attachments.map((att, idx) => {
+                const fileUrl = resolveFileUrl(att.url || att.rawUrl || '');
+                const isImage =
+                  att.fileType?.startsWith('image/') ||
+                  /\.(jpg|jpeg|png|gif|webp)$/i.test(att.fileName || fileUrl);
+                return (
+                  <a
+                    key={att.id || idx}
+                    href={fileUrl || '#'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.625rem',
+                      padding: '0.5rem 0.75rem',
+                      backgroundColor: 'var(--bg-card)',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--border-color)',
+                      fontSize: '0.8125rem',
+                      textDecoration: 'none',
+                      color: 'inherit'
+                    }}
+                  >
+                    {isImage && fileUrl ? (
+                      <img
+                        src={fileUrl}
+                        alt={att.fileName || 'Attachment'}
+                        style={{
+                          width: '38px',
+                          height: '38px',
+                          objectFit: 'cover',
+                          borderRadius: 'var(--radius-sm)',
+                          flexShrink: 0,
+                          border: '1px solid var(--border-color)'
+                        }}
+                      />
+                    ) : (
+                      <FileText size={18} color="var(--primary-blue)" style={{ flexShrink: 0 }} />
+                    )}
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 600, color: 'var(--dark-navy)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {att.fileName || 'Attachment'}
+                      </div>
+                      <div className="text-xs text-muted">
+                        {isImage ? 'Inspection Photo' : 'Supporting File'}
+                        {att.fileSizeFormatted ? ` • ${att.fileSizeFormatted}` : ''}
+                      </div>
+                    </div>
+                    <ExternalLink size={14} color="var(--text-muted)" style={{ flexShrink: 0 }} />
+                  </a>
+                );
+              })}
             </div>
-          </div>
+          )}
         </div>
 
         {/* Admin Feedback / Request Action Section */}

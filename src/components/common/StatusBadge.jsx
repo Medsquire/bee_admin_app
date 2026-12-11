@@ -48,9 +48,15 @@ export default function StatusBadge({ status }) {
     label = 'Unavailable';
   }
   // Priorities
-  else if (normalized === 'high' || normalized === 'critical') {
+  else if (normalized === 'urgent') {
+    badgeClass = 'badge-red';
+    label = 'Urgent';
+  } else if (normalized === 'high' || normalized === 'critical') {
     badgeClass = 'badge-red';
     label = 'High Priority';
+  } else if (normalized === 'normal') {
+    badgeClass = 'badge-blue';
+    label = 'Normal';
   } else if (normalized === 'medium') {
     badgeClass = 'badge-amber';
     label = 'Medium';
