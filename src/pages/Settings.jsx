@@ -62,6 +62,10 @@ export default function Settings() {
     addAgencyContactMethod,
     agencyDocumentTypes,
     addAgencyDocumentType,
+    rwaRoles,
+    addRwaRole,
+    updateRwaRole,
+    deleteRwaRole,
     appPreferences,
     updateAppPreferences,
     addToast
@@ -132,6 +136,8 @@ export default function Settings() {
   const [newPropertyStatus, setNewPropertyStatus] = useState('');
   const [editingPropertyStatus, setEditingPropertyStatus] = useState(null);
   const [newDocCategory, setNewDocCategory] = useState('');
+  const [newRwaRole, setNewRwaRole] = useState('');
+  const [editingRwaRole, setEditingRwaRole] = useState(null);
 
   // ==========================================
   // TAB 3: AGENCY CONFIGURATION STATE
@@ -1027,6 +1033,128 @@ export default function Settings() {
                   <span>{docCat}</span>
                 </div>
               ))}
+            </div>
+          </div>
+
+          {/* Card: RWA Committee Roles */}
+          <div className="glass-card" style={{ padding: '1.5rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+              <div>
+                <div style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--dark-navy)' }}>
+                  RWA Committee Roles
+                </div>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (await addRwaRole(newRwaRole)) {
+                    setNewRwaRole('');
+                  }
+                }}
+                style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+              >
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="New RWA role..."
+                  value={newRwaRole}
+                  onChange={(e) => setNewRwaRole(e.target.value)}
+                  style={{ width: '220px', fontSize: '0.8125rem', padding: '0.45rem 0.75rem' }}
+                />
+                <button type="submit" className="btn btn-primary btn-sm" style={{ fontWeight: 700 }}>
+                  <Plus size={14} />
+                  Add Role
+                </button>
+              </form>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.625rem' }}>
+              {(rwaRoles || []).map((roleName) => {
+                const isEditing = editingRwaRole?.old === roleName;
+
+                if (isEditing) {
+                  return (
+                    <div
+                      key={roleName}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.35rem',
+                        padding: '0.25rem 0.5rem',
+                        borderRadius: 'var(--radius-md)',
+                        backgroundColor: 'var(--primary-blue-subtle)',
+                        border: '1px solid var(--primary-blue)'
+                      }}
+                    >
+                      <input
+                        type="text"
+                        className="form-input"
+                        value={editingRwaRole.current}
+                        onChange={(e) => setEditingRwaRole({ ...editingRwaRole, current: e.target.value })}
+                        style={{ fontSize: '0.8125rem', padding: '0.25rem 0.5rem', width: '170px' }}
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-icon-sm"
+                        onClick={async () => {
+                          if (await updateRwaRole(editingRwaRole.old, editingRwaRole.current)) {
+                            setEditingRwaRole(null);
+                          }
+                        }}
+                      >
+                        <Check size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-icon-sm"
+                        onClick={() => setEditingRwaRole(null)}
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={roleName}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.5rem',
+                      padding: '0.45rem 0.85rem',
+                      borderRadius: 'var(--radius-md)',
+                      backgroundColor: 'var(--bg-subtle)',
+                      border: '1px solid var(--border-color)',
+                      fontSize: '0.8125rem',
+                      fontWeight: 600,
+                      color: 'var(--dark-navy)'
+                    }}
+                  >
+                    <span>{roleName}</span>
+                    <button
+                      type="button"
+                      onClick={() => setEditingRwaRole({ old: roleName, current: roleName })}
+                      title="Rename role"
+                      style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, color: 'var(--text-muted)' }}
+                    >
+                      <Edit2 size={12} />
+                    </button>
+                    {rwaRoles.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => deleteRwaRole(roleName)}
+                        title="Remove role"
+                        style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, color: 'var(--error)' }}
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

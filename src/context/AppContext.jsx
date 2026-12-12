@@ -137,23 +137,28 @@ function normalizePropertyDoc(doc) {
   };
 }
 
-function normalizeRwa(rwa, aptCode, aptName) {
+function normalizeRwa(rwa) {
   if (!rwa) return null;
-  const defaultUsername = `rwa_${(aptCode || aptName || 'property')
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '')}`;
-  const committee = Array.isArray(rwa.committee) ? rwa.committee : [];
+  const committee = Array.isArray(rwa.committee)
+    ? rwa.committee.map((m) => ({
+        ...m,
+        propertyId: m.propertyId ? String(m.propertyId) : '',
+        propertyName: m.propertyName || '',
+        blockId: m.blockId ? String(m.blockId) : '',
+        blockName: m.blockName || '',
+        status: m.status === 'Inactive' ? 'Inactive' : 'Active',
+        membershipStartDate: m.membershipStartDate || '',
+        membershipEndDate: m.membershipEndDate || '',
+        email: m.email || '',
+        phone: m.phone || '',
+        flat: m.flat || ''
+      }))
+    : [];
   return {
     ...rwa,
     status: rwa.status || 'Not Registered',
     committee,
-    totalMembers: rwa.totalMembers || committee.length + 3,
-    credentials: rwa.credentials || {
-      username: rwa.username || defaultUsername,
-      passwordHash: rwa.password || '$sha256$rwaDefault$protected',
-      lastUpdated: rwa.regDate || new Date().toISOString().split('T')[0],
-      authStatus: rwa.status === 'Active' ? 'Active' : 'Pending'
-    }
+    totalMembers: committee.length
   };
 }
 
@@ -384,6 +389,24 @@ function parsePreferencesFromApi(prefDto) {
   };
 }
 
+const DEFAULT_RWA_ROLES = [
+  'President',
+  'Vice President',
+  'General Secretary',
+  'Joint Secretary',
+  'Treasurer',
+  'Joint Treasurer',
+  'Executive Committee Member',
+  'Managing Committee Member',
+  'Committee Member',
+  'Cultural Secretary',
+  'Sports Secretary',
+  'Maintenance Secretary',
+  "Women's Representative",
+  'Senior Advisor',
+  'Legal Advisor'
+];
+
 export function AppProvider({ children }) {
   const [apartments, setApartments] = useState([]);
   const [agencies, setAgencies] = useState([]);
@@ -439,6 +462,7 @@ export function AppProvider({ children }) {
   const [assignmentTypes, setAssignmentTypes] = useState([]);
   const [assignmentStatuses, setAssignmentStatuses] = useState([]);
   const [approvalDecisions, setApprovalDecisions] = useState([]);
+  const [rwaRoles, setRwaRoles] = useState(DEFAULT_RWA_ROLES);
 
   // Application Preferences
   const [appPreferences, setAppPreferences] = useState(DEFAULT_APP_PREFERENCES);
@@ -707,6 +731,9 @@ export function AppProvider({ children }) {
     }
     if (Array.isArray(lookups.approvalDecisions) && lookups.approvalDecisions.length > 0) {
       setApprovalDecisions(lookups.approvalDecisions);
+    }
+    if (Array.isArray(lookups.rwaRoles) && lookups.rwaRoles.length > 0) {
+      setRwaRoles(lookups.rwaRoles);
     }
   }, []);
 
@@ -1281,6 +1308,55 @@ export function AppProvider({ children }) {
     );
   };
 
+  const addRwaRole = async (roleName) => {
+    const trimmed = (roleName || '').trim();
+    if (!trimmed) {
+      addToast('Role name is required.', 'warning');
+      return false;
+    }
+    if (rwaRoles.some((r) => r.toLowerCase() === trimmed.toLowerCase())) {
+      addToast(`Role "${trimmed}" already exists.`, 'warning');
+      return false;
+    }
+    return syncLookupGroup(
+      'RwaRoles',
+      [...rwaRoles, trimmed],
+      setRwaRoles,
+      `RWA role "${trimmed}" added.`
+    );
+  };
+
+  const updateRwaRole = async (oldRole, updatedRole) => {
+    const trimmed = (updatedRole || '').trim();
+    if (!trimmed) return false;
+    if (
+      oldRole.toLowerCase() !== trimmed.toLowerCase() &&
+      rwaRoles.some((r) => r.toLowerCase() === trimmed.toLowerCase())
+    ) {
+      addToast(`Role "${trimmed}" already exists.`, 'warning');
+      return false;
+    }
+    return syncLookupGroup(
+      'RwaRoles',
+      rwaRoles.map((r) => (r === oldRole ? trimmed : r)),
+      setRwaRoles,
+      `RWA role updated to "${trimmed}".`
+    );
+  };
+
+  const deleteRwaRole = async (roleName) => {
+    if (rwaRoles.length <= 1) {
+      addToast('At least one RWA role must remain configured.', 'warning');
+      return false;
+    }
+    return syncLookupGroup(
+      'RwaRoles',
+      rwaRoles.filter((r) => r !== roleName),
+      setRwaRoles,
+      `RWA role "${roleName}" removed.`
+    );
+  };
+
   // ==========================================
   // ADMIN PROFILE & PREFERENCES
   // ==========================================
@@ -1816,15 +1892,21 @@ export function AppProvider({ children }) {
         contactEmail: rwaData.contactEmail || '',
         officeHours: rwaData.officeHours || '',
         username: rwaData.credentials?.username || rwaData.username || '',
-        password: rwaData.credentials?.passwordHash || rwaData.password || '',
+        password: rwaData.password || '',
         committee: (rwaData.committee || []).map((m) => ({
           id: m.id,
-          propertyId: apartmentId,
+          propertyId: m.propertyId || apartmentId,
+          propertyName: m.propertyName || '',
+          blockId: m.blockId || null,
+          blockName: m.blockName || '',
           name: m.name,
           role: m.role,
           flat: m.flat || '',
           phone: m.phone || '',
-          email: m.email || ''
+          email: m.email || '',
+          status: m.status === 'Inactive' ? 'Inactive' : 'Active',
+          membershipStartDate: m.membershipStartDate || '',
+          membershipEndDate: m.membershipEndDate || ''
         }))
       });
       await hydratePropertyDetail(apartmentId);
@@ -1852,11 +1934,18 @@ export function AppProvider({ children }) {
   const addRwaCommitteeMember = async (apartmentId, member) => {
     try {
       await adminApi.addRwaCommitteeMember(apartmentId, {
+        memberPropertyId: member.propertyId || apartmentId,
+        propertyName: member.propertyName || '',
+        blockId: member.blockId || null,
+        blockName: member.blockName || '',
         name: member.name,
         role: member.role,
         flat: member.flat || '',
         phone: member.phone || '',
-        email: member.email || ''
+        email: member.email || '',
+        status: member.status === 'Inactive' ? 'Inactive' : 'Active',
+        membershipStartDate: member.membershipStartDate || '',
+        membershipEndDate: member.membershipEndDate || ''
       });
       await hydratePropertyDetail(apartmentId);
       addToast('Committee member added.');
@@ -2767,6 +2856,10 @@ export function AppProvider({ children }) {
     assignmentTypes,
     assignmentStatuses,
     approvalDecisions,
+    rwaRoles,
+    addRwaRole,
+    updateRwaRole,
+    deleteRwaRole,
 
     // Application Preferences & Theme
     theme,

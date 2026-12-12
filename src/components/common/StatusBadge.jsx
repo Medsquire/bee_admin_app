@@ -68,6 +68,9 @@ export default function StatusBadge({ status }) {
   else if (normalized === 'active') {
     badgeClass = 'badge-green';
     label = 'Active';
+  } else if (normalized === 'inactive') {
+    badgeClass = 'badge-slate';
+    label = 'Inactive';
   } else if (normalized === 'not registered') {
     badgeClass = 'badge-slate';
     label = 'Not Registered';

@@ -23,12 +23,9 @@ import {
   Upload,
   AlertCircle,
   Key,
-  Eye,
-  EyeOff,
-  RefreshCw,
-  Loader2
+  Loader2,
+  Info
 } from 'lucide-react';
-import { hashPassword, generateSecurePassword } from '../../utils/crypto';
 
 function createEmptyAgencyForm() {
   return {
@@ -113,15 +110,13 @@ function createEmptyNewDoc() {
   };
 }
 
-function hasAnyAgencyValues(data, portalUser, portalPass) {
+function hasAnyAgencyValues(data) {
   const flatStrings = [
     ...Object.values(data.agent || {}).filter((v) => typeof v === 'string'),
     ...Object.values(data.company || {}).filter((v) => typeof v === 'string' || typeof v === 'number'),
     ...Object.values(data.contacts || {}).filter((v) => typeof v === 'string'),
     data.registrationRefNumber,
-    data.registrationStatus,
-    portalUser,
-    portalPass
+    data.registrationStatus
   ];
   if (flatStrings.some((v) => String(v || '').trim() !== '')) return true;
   if (data.termsAccepted || data.declarationAccepted) return true;
@@ -156,12 +151,6 @@ export default function AgencyOnboardingModal() {
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingDocs, setIsUploadingDocs] = useState(false);
   const [showDraftConfirm, setShowDraftConfirm] = useState(false);
-
-  // Portal Account Credentials State
-  const [portalUsername, setPortalUsername] = useState('');
-  const [portalPassword, setPortalPassword] = useState('');
-  const [portalConfirm, setPortalConfirm] = useState('');
-  const [showPortalPassword, setShowPortalPassword] = useState(false);
 
   const [rawFormData, setRawFormData] = useState(createEmptyAgencyForm);
   const formData = rawFormData;
@@ -255,12 +244,8 @@ export default function AgencyOnboardingModal() {
             termsAccepted: Boolean(ag.termsAccepted),
             declarationAccepted: Boolean(ag.declarationAccepted)
           };
-          const pUser = ag.credentials?.username || '';
           setRawFormData(hydrated);
-          setPortalUsername(pUser);
-          setPortalPassword('');
-          setPortalConfirm('');
-          initialSnapshotRef.current = JSON.stringify({ hydrated, pUser, pPass: '' });
+          initialSnapshotRef.current = JSON.stringify({ hydrated });
           hydratedKeyRef.current = key;
           setActiveStep(1);
         }
@@ -270,10 +255,7 @@ export default function AgencyOnboardingModal() {
       setRawFormData(empty);
       setNewService(createEmptyNewService());
       setNewDoc(createEmptyNewDoc());
-      setPortalUsername('');
-      setPortalPassword('');
-      setPortalConfirm('');
-      initialSnapshotRef.current = JSON.stringify({ hydrated: empty, pUser: '', pPass: '' });
+      initialSnapshotRef.current = JSON.stringify({ hydrated: empty });
       hydratedKeyRef.current = 'create-init';
       hasUserEditedRef.current = false;
       setActiveStep(1);
@@ -292,9 +274,7 @@ export default function AgencyOnboardingModal() {
     if (isSaving || showDraftConfirm) return;
     if (isEditMode) {
       const currentSnap = JSON.stringify({
-        hydrated: formData,
-        pUser: portalUsername,
-        pPass: portalPassword
+        hydrated: formData
       });
       if (currentSnap === initialSnapshotRef.current) {
         closeImmediately();
@@ -304,7 +284,7 @@ export default function AgencyOnboardingModal() {
       return;
     }
 
-    if (!hasAnyAgencyValues(formData, portalUsername, portalPassword)) {
+    if (!hasAnyAgencyValues(formData)) {
       closeImmediately();
     } else {
       setShowDraftConfirm(true);
@@ -425,24 +405,6 @@ export default function AgencyOnboardingModal() {
   };
 
   const buildSubmissionPayload = async (finalStatus) => {
-    let creds = formData.credentials || {};
-    if (portalPassword) {
-      const hash = await hashPassword(portalPassword);
-      creds = {
-        username:
-          portalUsername.trim() ||
-          `partner_${(formData.company.name || 'agent').toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-        passwordHash: hash,
-        lastUpdated: new Date().toISOString().split('T')[0],
-        authStatus: finalStatus === 'Draft' ? 'Draft' : 'Active'
-      };
-    } else if (portalUsername.trim()) {
-      creds = {
-        ...creds,
-        username: portalUsername.trim()
-      };
-    }
-
     return {
       name: (formData.company.name || '').trim(),
       category: formData.services[0]?.category || '',
@@ -453,7 +415,6 @@ export default function AgencyOnboardingModal() {
         formData.registrationRefNumber ||
         `REG-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
       submissionDate: formData.submissionDate || new Date().toISOString().split('T')[0],
-      credentials: creds,
       registrationStatus: finalStatus,
       agreementStatus:
         finalStatus === 'Draft'
@@ -507,12 +468,6 @@ export default function AgencyOnboardingModal() {
     ) {
       setActiveStep(1);
       setFormError('Please complete all required Personal Information fields including Agent Type.');
-      return;
-    }
-
-    if (portalPassword && portalPassword !== portalConfirm) {
-      setActiveStep(1);
-      setFormError('Portal password and confirm password do not match.');
       return;
     }
 
@@ -852,129 +807,46 @@ export default function AgencyOnboardingModal() {
                   />
                 </div>
 
-                {/* Agency Portal Account & Credentials strictly matching Requirement 5 */}
+                {/* Agency Portal Login Credentials — Default Password Info */}
                 <div
                   style={{
                     gridColumn: '1 / -1',
                     marginTop: '0.5rem',
-                    padding: '1.15rem 1.25rem',
+                    padding: '1rem 1.25rem',
                     backgroundColor: 'var(--bg-subtle)',
                     borderRadius: 'var(--radius-md)',
-                    border: '1.5px solid var(--primary-blue-border)'
+                    border: '1px solid var(--primary-blue-border)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.75rem',
+                    flexWrap: 'wrap'
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <div
-                        style={{
-                          width: '30px',
-                          height: '30px',
-                          borderRadius: 'var(--radius-sm)',
-                          backgroundColor: 'var(--primary-blue-subtle)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          color: 'var(--primary-blue)'
-                        }}
-                      >
-                        <Key size={16} />
-                      </div>
-                      <div>
-                        <span style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
-                          Agency Portal Login Credentials
-                        </span>
-                        <span className="badge badge-blue text-xs" style={{ marginLeft: '0.5rem' }}>
-                          Admin Managed
-                        </span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => {
-                        const pwd = generateSecurePassword();
-                        setPortalPassword(pwd);
-                        setPortalConfirm(pwd);
-                        setShowPortalPassword(true);
-                      }}
-                      style={{ fontSize: '0.75rem', color: 'var(--primary-blue)', padding: '0.2rem 0.5rem' }}
-                    >
-                      <RefreshCw size={12} />
-                      Generate Strong Password
-                    </button>
+                  <div
+                    style={{
+                      width: '32px',
+                      height: '32px',
+                      borderRadius: 'var(--radius-sm)',
+                      backgroundColor: 'var(--light-blue)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: 'var(--primary-blue)',
+                      flexShrink: 0
+                    }}
+                  >
+                    <Key size={16} />
                   </div>
-
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.875rem' }}>
-                    <div>
-                      <label className="form-label">
-                        Assigned Portal Username
-                      </label>
-                      <input
-                        type="text"
-                        className="form-input"
-                        placeholder="Enter portal username"
-                        value={portalUsername}
-                        onChange={(e) => {
-                          hasUserEditedRef.current = true;
-                          setPortalUsername(e.target.value);
-                        }}
-                      />
+                  <div style={{ flex: 1, minWidth: '220px' }}>
+                    <div style={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
+                      Default Login Password: <span style={{ color: 'var(--primary-blue)', fontFamily: 'monospace' }}>welcome@123</span>
                     </div>
-
-                    <div>
-                      <label className="form-label">
-                        Initial Account Password
-                      </label>
-                      <div style={{ position: 'relative' }}>
-                        <input
-                          type={showPortalPassword ? 'text' : 'password'}
-                          className="form-input"
-                          placeholder="Enter account password"
-                          value={portalPassword}
-                          onChange={(e) => {
-                            hasUserEditedRef.current = true;
-                            setPortalPassword(e.target.value);
-                          }}
-                          style={{ paddingRight: '2.5rem' }}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPortalPassword(!showPortalPassword)}
-                          style={{
-                            position: 'absolute',
-                            right: '8px',
-                            top: '50%',
-                            transform: 'translateY(-50%)',
-                            background: 'none',
-                            border: 'none',
-                            cursor: 'pointer',
-                            color: '#64748B'
-                          }}
-                        >
-                          {showPortalPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-                        </button>
-                      </div>
+                    <div className="text-xs text-muted" style={{ marginTop: '0.2rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                      <Info size={12} />
+                      <span>
+                        Newly created agency accounts use this default password (securely hashed in the database) and can update it after logging in. Existing accounts keep their current password.
+                      </span>
                     </div>
-
-                    <div>
-                      <label className="form-label">
-                        Confirm Password
-                      </label>
-                      <input
-                        type={showPortalPassword ? 'text' : 'password'}
-                        className="form-input"
-                        placeholder="Re-enter password"
-                        value={portalConfirm}
-                        onChange={(e) => {
-                          hasUserEditedRef.current = true;
-                          setPortalConfirm(e.target.value);
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="text-xs text-muted" style={{ marginTop: '0.5rem' }}>
-                    🔒 Password is cryptographically hashed with salted SHA-256 before storage. Plaintext passwords are never saved.
                   </div>
                 </div>
               </div>
@@ -1526,50 +1398,51 @@ export default function AgencyOnboardingModal() {
                   gap: '0.75rem'
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  <div style={{ fontWeight: 700, fontSize: '0.8125rem', color: 'var(--dark-navy)' }}>
-                    Add Service Category
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() =>
-                      setAddServiceCategoryModal({
-                        isOpen: true,
-                        onCategoryAdded: (cat) => setNewService({ ...newService, category: cat.name })
-                      })
-                    }
-                    style={{ fontSize: '0.75rem', padding: '0.25rem 0.65rem' }}
-                    title="Define a new category not listed in the standard options"
-                  >
-                    <Plus size={14} />
-                    Add Service Category
-                  </button>
+                <div style={{ fontWeight: 700, fontSize: '0.8125rem', color: 'var(--dark-navy)' }}>
+                  Add Service Category
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
                   <div>
                     <label className="text-xs font-semibold text-muted">Service Category <span style={{ color: 'var(--error)' }}>*</span></label>
-                    <select
-                      className="form-select"
-                      value={newService.category}
-                      onChange={(e) => {
-                        if (e.target.value === '__ADD_NEW__') {
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <select
+                        className="form-select"
+                        style={{ flex: 1 }}
+                        value={newService.category}
+                        onChange={(e) => {
+                          if (e.target.value === '__ADD_NEW__') {
+                            setAddServiceCategoryModal({
+                              isOpen: true,
+                              onCategoryAdded: (cat) => setNewService((prev) => ({ ...prev, category: cat.name }))
+                            });
+                            return;
+                          }
+                          setNewService({ ...newService, category: e.target.value });
+                        }}
+                      >
+                        <option value="">Select Service Category</option>
+                        {allCategoryNames.map((cat) => (
+                          <option key={cat} value={cat}>{cat}</option>
+                        ))}
+                        <option value="__ADD_NEW__">+ Add New Service Category...</option>
+                      </select>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() =>
                           setAddServiceCategoryModal({
                             isOpen: true,
-                            onCategoryAdded: (cat) => setNewService({ ...newService, category: cat.name })
-                          });
-                          return;
+                            onCategoryAdded: (cat) => setNewService((prev) => ({ ...prev, category: cat.name }))
+                          })
                         }
-                        setNewService({ ...newService, category: e.target.value });
-                      }}
-                    >
-                      <option value="">Select Service Category</option>
-                      {allCategoryNames.map((cat) => (
-                        <option key={cat} value={cat}>{cat}</option>
-                      ))}
-                      <option value="__ADD_NEW__">+ Add New Service Category...</option>
-                    </select>
+                        style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                        title="Add a new service category"
+                      >
+                        <Plus size={14} />
+                        Add Service Category
+                      </button>
+                    </div>
                   </div>
 
                   <div>

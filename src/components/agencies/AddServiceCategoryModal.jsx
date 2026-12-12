@@ -7,17 +7,20 @@ export default function AddServiceCategoryModal() {
   const {
     addServiceCategoryModal,
     setAddServiceCategoryModal,
-    addServiceCategory
+    addServiceCategory,
+    serviceCategories
   } = useApp();
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [status, setStatus] = useState('Active');
   const [error, setError] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
 
   if (!addServiceCategoryModal.isOpen) return null;
 
   const handleClose = () => {
+    if (isSaving) return;
     setName('');
     setDescription('');
     setStatus('Active');
@@ -25,7 +28,7 @@ export default function AddServiceCategoryModal() {
     setAddServiceCategoryModal({ isOpen: false, onCategoryAdded: null });
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const trimmedName = name.trim();
     if (!trimmedName) {
@@ -33,17 +36,34 @@ export default function AddServiceCategoryModal() {
       return;
     }
 
-    const created = addServiceCategory({
-      name: trimmedName,
-      description: description.trim(),
-      status
-    });
+    const existing = (serviceCategories || []).find(
+      (c) => String(c.name || '').trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (existing) {
+      setError(`Service category "${trimmedName}" already exists.`);
+      return;
+    }
 
-    if (created) {
-      if (typeof addServiceCategoryModal.onCategoryAdded === 'function') {
-        addServiceCategoryModal.onCategoryAdded(created);
+    setIsSaving(true);
+    try {
+      const created = await addServiceCategory({
+        name: trimmedName,
+        description: description.trim(),
+        status
+      });
+
+      if (created) {
+        if (typeof addServiceCategoryModal.onCategoryAdded === 'function') {
+          addServiceCategoryModal.onCategoryAdded(created);
+        }
+        setName('');
+        setDescription('');
+        setStatus('Active');
+        setError('');
+        setAddServiceCategoryModal({ isOpen: false, onCategoryAdded: null });
       }
-      handleClose();
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -91,7 +111,7 @@ export default function AddServiceCategoryModal() {
               />
             </div>
             <p className="text-xs text-muted" style={{ marginTop: '0.25rem' }}>
-              This category will immediately appear across agency onboarding, filter lists, and work orders.
+              This category will immediately appear across dropdowns and Settings.
             </p>
           </div>
 
@@ -120,19 +140,12 @@ export default function AddServiceCategoryModal() {
         </div>
 
         <div className="modal-footer">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={handleClose}
-          >
+          <button type="button" className="btn btn-cancel" onClick={handleClose} disabled={isSaving}>
             Cancel
           </button>
-          <button
-            type="submit"
-            className="btn btn-primary"
-          >
+          <button type="submit" className="btn btn-primary" disabled={isSaving}>
             <Plus size={16} />
-            Save Category
+            {isSaving ? 'Adding...' : 'Add Category'}
           </button>
         </div>
       </form>
