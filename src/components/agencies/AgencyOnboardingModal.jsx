@@ -1403,12 +1403,12 @@ export default function AgencyOnboardingModal() {
                 </div>
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
-                  <div>
+                  <div style={{ gridColumn: '1 / -1' }}>
                     <label className="text-xs font-semibold text-muted">Service Category <span style={{ color: 'var(--error)' }}>*</span></label>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                       <select
                         className="form-select"
-                        style={{ flex: 1 }}
+                        style={{ flex: '1 1 260px', minWidth: '220px' }}
                         value={newService.category}
                         onChange={(e) => {
                           if (e.target.value === '__ADD_NEW__') {

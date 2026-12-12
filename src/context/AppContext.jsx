@@ -1141,10 +1141,9 @@ export function AppProvider({ children }) {
   const syncLookupGroup = async (group, nextValues, setter, successMsg) => {
     try {
       const res = await adminApi.updateLookupGroup(group, nextValues);
-      if (res) {
+      setter(nextValues);
+      if (res && typeof res === 'object' && !Array.isArray(res)) {
         applyLookups(res);
-      } else {
-        setter(nextValues);
       }
       if (successMsg) addToast(successMsg);
       return true;

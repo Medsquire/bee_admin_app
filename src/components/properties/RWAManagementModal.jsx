@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Modal from '../common/Modal';
 import StatusBadge from '../common/StatusBadge';
 import { useApp } from '../../context/AppContext';
@@ -79,17 +79,31 @@ export default function RWAManagementModal() {
   const [memberForm, setMemberForm] = useState(() => createEmptyMemberForm());
   const [memberError, setMemberError] = useState('');
 
+  const lastResetAptIdRef = useRef(null);
+
+  // Reset UI form modes only when the opened modal apartment actually changes
   useEffect(() => {
-    if (!apartment) {
-      setIsEditing(false);
+    const currentId = rwaModalApartmentId ? String(rwaModalApartmentId) : null;
+    if (lastResetAptIdRef.current !== currentId) {
+      lastResetAptIdRef.current = currentId;
+      setIsEditing(apartment && !apartment.rwa ? true : false);
       setIsMemberFormOpen(false);
       setEditingMemberIndex(null);
       setIsAddingRole(false);
       setNewRoleInput('');
       setRoleError('');
       setMemberError('');
-      return;
+      if (apartment) {
+        setMemberForm(createEmptyMemberForm(apartment.id, apartment.name));
+      } else {
+        setMemberForm(createEmptyMemberForm());
+      }
     }
+  }, [rwaModalApartmentId, apartment]);
+
+  // Sync RWA payload from store without wiping active sub-forms on background refresh
+  useEffect(() => {
+    if (!apartment) return;
 
     if (apartment.rwa) {
       setFormData({
@@ -113,7 +127,6 @@ export default function RWAManagementModal() {
             }))
           : []
       });
-      setIsEditing(false);
     } else {
       setFormData({
         status: 'Active',
@@ -125,16 +138,7 @@ export default function RWAManagementModal() {
         treasurer: '',
         committee: []
       });
-      setIsEditing(true);
     }
-
-    setIsMemberFormOpen(false);
-    setEditingMemberIndex(null);
-    setIsAddingRole(false);
-    setNewRoleInput('');
-    setRoleError('');
-    setMemberError('');
-    setMemberForm(createEmptyMemberForm(apartment.id, apartment.name));
   }, [apartment]);
 
   const selectedMemberProperty = useMemo(
@@ -295,7 +299,6 @@ export default function RWAManagementModal() {
     try {
       const ok = await updateRWA(apartment.id, updatedPayload);
       if (ok) {
-        setFormData(updatedPayload);
         setMemberForm(createEmptyMemberForm(apartment.id, apartment.name));
         setEditingMemberIndex(null);
         setIsMemberFormOpen(false);
@@ -319,11 +322,8 @@ export default function RWAManagementModal() {
     );
     const updatedPayload = { ...formData, committee: updatedCommittee };
     const ok = await updateRWA(apartment.id, updatedPayload);
-    if (ok) {
-      setFormData(updatedPayload);
-      if (addToast) {
-        addToast(`${target.name} marked as ${nextStatus}. Membership history preserved.`, 'info');
-      }
+    if (ok && addToast) {
+      addToast(`${target.name} marked as ${nextStatus}. Membership history preserved.`, 'info');
     }
   };
 
@@ -866,17 +866,17 @@ export default function RWAManagementModal() {
               No committee members registered yet.
             </div>
           ) : (
-            <div className="table-container">
-              <table className="data-table">
+            <div className="table-container" style={{ overflowX: 'auto' }}>
+              <table className="data-table" style={{ fontSize: '0.75rem', tableLayout: 'auto' }}>
                 <thead>
                   <tr>
-                    <th>Member Name</th>
-                    <th>Role</th>
-                    <th>Email</th>
-                    <th>Property &amp; Block</th>
-                    <th>Membership Period</th>
-                    <th>Status</th>
-                    <th style={{ textAlign: 'right' }}>Actions</th>
+                    <th style={{ padding: '0.6rem 0.65rem' }}>Member Name</th>
+                    <th style={{ padding: '0.6rem 0.65rem' }}>Role</th>
+                    <th style={{ padding: '0.6rem 0.65rem' }}>Email</th>
+                    <th style={{ padding: '0.6rem 0.65rem' }}>Property &amp; Block</th>
+                    <th style={{ padding: '0.6rem 0.65rem' }}>Membership Period</th>
+                    <th style={{ padding: '0.6rem 0.65rem' }}>Status</th>
+                    <th style={{ padding: '0.6rem 0.65rem', textAlign: 'right' }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -885,7 +885,7 @@ export default function RWAManagementModal() {
                       key={member.id || index}
                       style={member.status === 'Inactive' ? { opacity: 0.72 } : undefined}
                     >
-                      <td>
+                      <td style={{ padding: '0.6rem 0.65rem', maxWidth: '150px' }}>
                         <div style={{ fontWeight: 600, color: 'var(--dark-navy)' }}>
                           {member.name}
                         </div>
@@ -893,14 +893,14 @@ export default function RWAManagementModal() {
                           <div className="text-xs text-muted">{member.phone}</div>
                         )}
                       </td>
-                      <td>
+                      <td style={{ padding: '0.6rem 0.65rem' }}>
                         <span className="badge badge-blue">{member.role}</span>
                       </td>
-                      <td className="text-xs" style={{ color: 'var(--text-main)' }}>
+                      <td className="text-xs" style={{ padding: '0.6rem 0.65rem', color: 'var(--text-main)', wordBreak: 'break-word', maxWidth: '175px' }}>
                         {member.email || '—'}
                       </td>
-                      <td>
-                        <div style={{ fontWeight: 600, fontSize: '0.8125rem', color: 'var(--dark-navy)' }}>
+                      <td style={{ padding: '0.6rem 0.65rem' }}>
+                        <div style={{ fontWeight: 600, fontSize: '0.75rem', color: 'var(--dark-navy)' }}>
                           {member.propertyName || apartment.name}
                         </div>
                         <div className="text-xs text-muted">
@@ -908,7 +908,7 @@ export default function RWAManagementModal() {
                           {member.flat ? ` • Flat ${member.flat}` : ''}
                         </div>
                       </td>
-                      <td className="text-xs text-muted">
+                      <td className="text-xs text-muted" style={{ padding: '0.6rem 0.65rem', whiteSpace: 'nowrap' }}>
                         {member.membershipStartDate || member.membershipEndDate ? (
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
                             <Calendar size={12} />
@@ -918,10 +918,10 @@ export default function RWAManagementModal() {
                           '—'
                         )}
                       </td>
-                      <td>
+                      <td style={{ padding: '0.6rem 0.65rem', whiteSpace: 'nowrap' }}>
                         <StatusBadge status={member.status || 'Active'} />
                       </td>
-                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <td style={{ padding: '0.6rem 0.65rem', textAlign: 'right', whiteSpace: 'nowrap' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                           <button
                             type="button"
