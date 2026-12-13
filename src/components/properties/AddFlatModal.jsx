@@ -1,20 +1,30 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Modal from '../common/Modal';
 import { useApp } from '../../context/AppContext';
-import { Home, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
+
+function createEmptyFlatForm() {
+  return {
+    number: '',
+    status: 'Vacant',
+    residentType: '',
+    residentName: '',
+    phone: '',
+    email: ''
+  };
+}
 
 export default function AddFlatModal() {
   const { addFlatModal, setAddFlatModal, apartments, addFlat } = useApp();
   const { isOpen, apartmentId, blockId, floorId } = addFlatModal;
 
-  const [formData, setFormData] = useState({
-    number: '',
-    status: 'Vacant',
-    residentType: 'Owner',
-    residentName: '',
-    phone: '',
-    email: ''
-  });
+  const [formData, setFormData] = useState(createEmptyFlatForm);
+
+  useEffect(() => {
+    if (isOpen) {
+      setFormData(createEmptyFlatForm());
+    }
+  }, [isOpen, floorId]);
 
   const apartment = apartments.find((a) => a.id === apartmentId);
   const block = apartment?.blocks.find((b) => b.id === blockId);
@@ -35,14 +45,7 @@ export default function AddFlatModal() {
       email: formData.status === 'Occupied' ? formData.email : null
     });
 
-    setFormData({
-      number: '',
-      status: 'Vacant',
-      residentType: 'Owner',
-      residentName: '',
-      phone: '',
-      email: ''
-    });
+    setFormData(createEmptyFlatForm());
     setAddFlatModal({ isOpen: false, apartmentId: null, blockId: null, floorId: null });
   };
 
@@ -87,7 +90,9 @@ export default function AddFlatModal() {
                   className="form-select"
                   value={formData.residentType}
                   onChange={(e) => setFormData({ ...formData, residentType: e.target.value })}
+                  required
                 >
+                  <option value="">Select Resident Type</option>
                   <option value="Owner">Owner</option>
                   <option value="Tenant">Tenant</option>
                 </select>
@@ -105,7 +110,7 @@ export default function AddFlatModal() {
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: '0.75rem' }}>
                 <div>
                   <label className="form-label">Phone</label>
                   <input

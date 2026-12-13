@@ -38,23 +38,24 @@ export default function Properties() {
     setAddFloorModal,
     setAddFlatModal,
     setPropertyDocumentsModal,
+    isLoadingData,
     addToast
   } = useApp();
 
   const [apartmentSearch, setApartmentSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
 
-  // Identify selected entities in hierarchy
+  // Identify selected entities in hierarchy (string-safe for URL params after refresh)
   const currentApartment = useMemo(() => {
-    return apartments.find((a) => a.id === selectedApartmentId) || null;
+    return apartments.find((a) => String(a.id) === String(selectedApartmentId)) || null;
   }, [apartments, selectedApartmentId]);
 
   const currentBlock = useMemo(() => {
-    return currentApartment?.blocks.find((b) => b.id === selectedBlockId) || null;
+    return (currentApartment?.blocks || []).find((b) => String(b.id) === String(selectedBlockId)) || null;
   }, [currentApartment, selectedBlockId]);
 
   const currentFloor = useMemo(() => {
-    return currentBlock?.floors.find((f) => f.id === selectedFloorId) || null;
+    return (currentBlock?.floors || []).find((f) => String(f.id) === String(selectedFloorId)) || null;
   }, [currentBlock, selectedFloorId]);
 
   const draftCount = useMemo(
@@ -85,6 +86,17 @@ export default function Properties() {
     });
   }, [apartments, statusFilter, apartmentSearch]);
 
+  // Restore deep property route cleanly while initial data loads
+  if (!currentApartment && selectedApartmentId && isLoadingData) {
+    return (
+      <div className="page-container">
+        <div className="glass-panel" style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+          Loading property details...
+        </div>
+      </div>
+    );
+  }
+
   // LEVEL 1: ALL APARTMENTS LISTING
   if (!currentApartment) {
     return (
@@ -107,9 +119,9 @@ export default function Properties() {
             </h1>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', flex: '1 1 auto', justifyContent: 'flex-end' }}>
             {/* Search Input */}
-            <div className="search-wrapper" style={{ width: '260px' }}>
+            <div className="search-wrapper" style={{ flex: '1 1 220px', maxWidth: '280px' }}>
               <Search size={16} className="search-icon" />
               <input
                 type="text"
@@ -122,7 +134,7 @@ export default function Properties() {
             </div>
 
             {/* Property Status Filter */}
-            <div style={{ width: '180px' }}>
+            <div style={{ flex: '1 1 160px', maxWidth: '200px' }}>
               <select
                 className="form-select"
                 value={statusFilter === 'Draft' ? 'ALL' : statusFilter}
@@ -173,7 +185,7 @@ export default function Properties() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 290px), 1fr))',
               gap: '1.5rem'
             }}
           >
@@ -305,7 +317,7 @@ export default function Properties() {
                           <div
                             style={{
                               display: 'grid',
-                              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))',
                               gap: '1.25rem'
                             }}
                           >
@@ -327,7 +339,7 @@ export default function Properties() {
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))',
                     gap: '1.25rem'
                   }}
                 >
@@ -341,47 +353,121 @@ export default function Properties() {
                   ))}
                 </div>
               )}
+
+              {((currentApartment.parkingLevels && currentApartment.parkingLevels.length > 0) ||
+                (currentApartment.lifts && currentApartment.lifts.length > 0)) && (
+                <div
+                  style={{
+                    marginTop: '1.25rem',
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))',
+                    gap: '1rem'
+                  }}
+                >
+                  {currentApartment.parkingLevels && currentApartment.parkingLevels.length > 0 && (
+                    <div className="card">
+                      <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                        <h3 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
+                          Parking Levels ({currentApartment.parkingLevels.length})
+                        </h3>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                          {currentApartment.parkingLevels.map((lvl, idx) => (
+                            <div
+                              key={lvl.id || idx}
+                              style={{
+                                padding: '0.6rem 0.75rem',
+                                backgroundColor: 'var(--bg-subtle)',
+                                borderRadius: 'var(--radius-sm)',
+                                border: '1px solid var(--border-color)'
+                              }}
+                            >
+                              <div style={{ fontWeight: 700, fontSize: '0.8125rem', color: 'var(--dark-navy)' }}>
+                                {lvl.name}
+                              </div>
+                              <div className="text-xs text-muted" style={{ marginTop: '0.2rem' }}>
+                                {(lvl.slots || []).length > 0
+                                  ? lvl.slots
+                                      .map((s) => `${s.category}: ${s.capacity || 0} slots`)
+                                      .join(' • ')
+                                  : 'No parking slots configured'}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {currentApartment.lifts && currentApartment.lifts.length > 0 && (
+                    <div className="card">
+                      <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                        <h3 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
+                          Property Lifts ({currentApartment.lifts.length})
+                        </h3>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                          {currentApartment.lifts.map((lift, idx) => (
+                            <div
+                              key={lift.id || idx}
+                              style={{
+                                padding: '0.6rem 0.75rem',
+                                backgroundColor: 'var(--bg-subtle)',
+                                borderRadius: 'var(--radius-sm)',
+                                border: '1px solid var(--border-color)'
+                              }}
+                            >
+                              <div style={{ fontWeight: 700, fontSize: '0.8125rem', color: 'var(--dark-navy)' }}>
+                                {lift.name} {lift.liftType ? `(${lift.liftType})` : ''}
+                              </div>
+                              {lift.description && (
+                                <div className="text-xs text-muted" style={{ marginTop: '0.15rem' }}>
+                                  {lift.description}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
           {/* SUB-VIEW 2: Floors within Selected Block */}
           {currentBlock && !currentFloor && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              {/* Block Details Header strictly matching PRD Section 4.F */}
-              <div
-                className="glass-panel"
-                style={{
-                  padding: '1.25rem 1.5rem',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: '1rem'
-                }}
-              >
+              {/* Block Details Header strictly matching consistent dark-blue header layout */}
+              <div className="property-level-header">
                 <div>
-                  <div className="text-xs font-semibold" style={{ color: 'var(--primary-blue)' }}>
+                  <div className="text-xs font-semibold" style={{ color: '#93C5FD', letterSpacing: '0.05em' }}>
                     SELECTED TOWER
                   </div>
-                  <h2 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--dark-navy)' }}>
+                  <h2 style={{ fontSize: '1.35rem', fontWeight: 800, color: '#FFFFFF', margin: '0.15rem 0 0 0' }}>
                     {currentBlock.name}
                   </h2>
-                  <p className="text-xs text-muted" style={{ marginTop: '0.2rem' }}>
+                  <p className="text-xs" style={{ marginTop: '0.25rem', color: '#CBD5E1' }}>
                     {currentApartment.name} • {currentBlock.floorsCount || (currentBlock.floors?.length || 0)} Floors • {currentBlock.flatsCount} Units
                   </p>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap' }}>
                   <div style={{ textAlign: 'right' }}>
-                    <div className="text-xs text-muted">Occupancy</div>
-                    <div style={{ fontWeight: 700, color: 'var(--dark-navy)', fontSize: '0.9375rem' }}>
+                    <div className="text-xs" style={{ color: '#BAE6FD' }}>Occupancy</div>
+                    <div style={{ fontWeight: 700, color: '#FFFFFF', fontSize: '0.9375rem' }}>
                       {currentBlock.occupiedFlats} / {currentBlock.flatsCount} Flats
                     </div>
                   </div>
-                  {/* Add Floor Button strictly matching PRD Section 4.G */}
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
+                    style={{
+                      backgroundColor: '#FFFFFF',
+                      color: 'var(--primary-blue)',
+                      borderColor: '#FFFFFF',
+                      fontWeight: 700,
+                      height: '36px'
+                    }}
                     onClick={() =>
                       setAddFloorModal({
                         isOpen: true,
@@ -422,48 +508,41 @@ export default function Properties() {
           {/* SUB-VIEW 3: Flats within Selected Floor */}
           {currentFloor && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              {/* Floor Details Header strictly matching PRD Section 4.H */}
-              <div
-                className="glass-panel"
-                style={{
-                  padding: '1.25rem 1.5rem',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: '1rem'
-                }}
-              >
+              {/* Floor Details Header sharing exact unified header structure, styles & button alignment */}
+              <div className="property-level-header">
                 <div>
-                  <div className="text-xs font-semibold" style={{ color: 'var(--primary-blue)' }}>
-                    LEVEL DETAILS
+                  <div className="text-xs font-semibold" style={{ color: '#93C5FD', letterSpacing: '0.05em' }}>
+                    SELECTED FLOOR
                   </div>
-                  <h2 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--dark-navy)' }}>
+                  <h2 style={{ fontSize: '1.35rem', fontWeight: 800, color: '#FFFFFF', margin: '0.15rem 0 0 0' }}>
                     {currentFloor.name}
                   </h2>
-                  <p className="text-xs text-muted" style={{ marginTop: '0.2rem' }}>
-                    {currentApartment.name} • {currentBlock.name}
+                  <p className="text-xs" style={{ marginTop: '0.25rem', color: '#CBD5E1' }}>
+                    {currentApartment.name} • {currentBlock.name} • {currentFloor.totalFlats || (currentFloor.flats?.length || 0)} Units
                   </p>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-                  <div style={{ textAlign: 'center' }}>
-                    <div className="text-xs text-muted">Occupied</div>
-                    <div style={{ fontWeight: 700, color: 'var(--success)' }}>
-                      {currentFloor.occupiedFlats}
-                    </div>
-                  </div>
-                  <div style={{ textAlign: 'center' }}>
-                    <div className="text-xs text-muted">Vacant</div>
-                    <div style={{ fontWeight: 700, color: 'var(--text-secondary)' }}>
-                      {currentFloor.vacantFlats}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap' }}>
+                  <div style={{ textAlign: 'right' }}>
+                    <div className="text-xs" style={{ color: '#BAE6FD' }}>Occupancy</div>
+                    <div style={{ fontWeight: 700, color: '#FFFFFF', fontSize: '0.9375rem' }}>
+                      <span style={{ color: '#86EFAC' }}>{currentFloor.occupiedFlats}</span> / {currentFloor.totalFlats || (currentFloor.flats?.length || 0)} Flats
+                      <span style={{ color: '#FDE68A', fontSize: '0.75rem', marginLeft: '0.45rem' }}>
+                        ({currentFloor.vacantFlats} Vacant)
+                      </span>
                     </div>
                   </div>
 
-                  {/* Add Flat Button strictly matching PRD Section 4.H */}
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
+                    style={{
+                      backgroundColor: '#FFFFFF',
+                      color: 'var(--primary-blue)',
+                      borderColor: '#FFFFFF',
+                      fontWeight: 700,
+                      height: '36px'
+                    }}
                     onClick={() =>
                       setAddFlatModal({
                         isOpen: true,
@@ -490,7 +569,7 @@ export default function Properties() {
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))',
                     gap: '1.25rem'
                   }}
                 >
@@ -548,7 +627,7 @@ export default function Properties() {
           </div>
 
           {/* Documents Grid */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '1rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: '1rem' }}>
             {(currentApartment.documents || []).map((doc) => (
               <div
                 key={doc.id}

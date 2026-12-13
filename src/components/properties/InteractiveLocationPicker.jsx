@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Search, MapPin, Loader2, Navigation } from 'lucide-react';
+import { Search, MapPin, Loader2, Navigation, X } from 'lucide-react';
 
 export default function InteractiveLocationPicker({
   latitude,
@@ -13,6 +13,7 @@ export default function InteractiveLocationPicker({
   const markerRef = useRef(null);
   const searchDebounceRef = useRef(null);
   const searchWrapperRef = useRef(null);
+  const searchInputRef = useRef(null);
 
   const hasValidInputCoords =
     latitude !== '' &&
@@ -287,6 +288,23 @@ export default function InteractiveLocationPicker({
     performSearch(searchQuery, true);
   };
 
+  const handleClearSearch = (e) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    if (searchDebounceRef.current) {
+      clearTimeout(searchDebounceRef.current);
+    }
+    setSearchQuery('');
+    setSearchResults([]);
+    setShowDropdown(false);
+    setSearchMessage('');
+    if (searchInputRef.current) {
+      searchInputRef.current.focus();
+    }
+  };
+
   const selectSearchResult = (item) => {
     const lat = parseFloat(item.lat);
     const lng = parseFloat(item.lon);
@@ -337,6 +355,7 @@ export default function InteractiveLocationPicker({
           <div className="search-wrapper" style={{ flex: 1, position: 'relative' }}>
             <MapPin size={16} className="search-icon" color="#2563EB" />
             <input
+              ref={searchInputRef}
               type="text"
               className="form-input search-input"
               placeholder="Search property address, area, landmark, or city"
@@ -350,8 +369,30 @@ export default function InteractiveLocationPicker({
                   handleSearchTrigger(e);
                 }
               }}
-              style={{ width: '100%', paddingLeft: '2.4rem' }}
+              style={{ width: '100%', paddingLeft: '2.4rem', paddingRight: searchQuery ? '2.25rem' : undefined }}
             />
+            {searchQuery.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-icon-sm"
+                onClick={handleClearSearch}
+                aria-label="Clear location search"
+                title="Clear search text"
+                style={{
+                  position: 'absolute',
+                  right: '0.4rem',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  width: '26px',
+                  height: '26px',
+                  padding: 0,
+                  borderRadius: '50%',
+                  color: 'var(--text-secondary)'
+                }}
+              >
+                <X size={14} />
+              </button>
+            )}
           </div>
           <button
             type="button"

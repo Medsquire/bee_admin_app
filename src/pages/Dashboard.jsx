@@ -115,7 +115,7 @@ export default function Dashboard() {
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
             gap: '1rem'
           }}
         >
@@ -202,7 +202,7 @@ export default function Dashboard() {
           </button>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.25rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '1.25rem' }}>
           {activeApartments.map((apartment) => {
             const occupancyRate = apartment.totalFlats > 0
               ? Math.round((apartment.occupiedFlats / apartment.totalFlats) * 100)
@@ -311,7 +311,7 @@ export default function Dashboard() {
       </section>
 
       {/* 2-Column Section: Maintenance & Agency Overview */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(460px, 1fr))', gap: '1.5rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))', gap: '1.5rem' }}>
         {/* SECTION C: Maintenance Overview strictly matching PRD Section 3.C */}
         <section aria-label="Maintenance Overview" className="card" style={{ padding: '1.25rem' }}>
           <div className="section-header" style={{ marginBottom: '0.875rem' }}>

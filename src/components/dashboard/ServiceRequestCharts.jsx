@@ -182,7 +182,7 @@ export default function ServiceRequestCharts({ maintenanceRequests = [] }) {
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))',
           gap: '1.25rem'
         }}
       >
@@ -413,6 +413,8 @@ export default function ServiceRequestCharts({ maintenanceRequests = [] }) {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '0.5rem',
               paddingTop: '0.75rem',
               marginTop: '0.5rem',
               borderTop: '1px solid var(--border-color)',

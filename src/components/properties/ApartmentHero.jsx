@@ -2,6 +2,7 @@ import React from 'react';
 import PropertyBreadcrumbs from './PropertyBreadcrumbs';
 import StatusBadge from '../common/StatusBadge';
 import { useApp } from '../../context/AppContext';
+import { resolveFileUrl } from '../../services/adminApi';
 import {
   MapPin,
   Calendar,
@@ -42,6 +43,8 @@ export default function ApartmentHero({ apartment }) {
       ? `${apartment.landAreaValue} ${apartment.landAreaUnit}`
       : apartment.landArea;
 
+  const heroBgImage = resolveFileUrl(apartment.image);
+
   return (
     <div
       className="apartment-hero"
@@ -50,8 +53,8 @@ export default function ApartmentHero({ apartment }) {
         width: '100%',
         borderRadius: 'var(--radius-lg)',
         overflow: 'hidden',
-        backgroundImage: apartment.image
-          ? `url("${apartment.image}")`
+        backgroundImage: heroBgImage
+          ? `url("${heroBgImage}")`
           : 'linear-gradient(135deg, #0F172A 0%, #1E3A8A 100%)',
         backgroundSize: 'cover',
         backgroundPosition: 'center',
@@ -88,18 +91,10 @@ export default function ApartmentHero({ apartment }) {
         }}
       >
         {/* Top Header: Breadcrumbs & Actions */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '1rem'
-          }}
-        >
+        <div className="apartment-hero-topbar">
           <PropertyBreadcrumbs isOverHero={true} />
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <div className="apartment-hero-actions">
             {/* Manage Documents Button */}
             <button
               type="button"
@@ -111,6 +106,7 @@ export default function ApartmentHero({ apartment }) {
                 borderColor: 'rgba(255, 255, 255, 0.35)',
                 backdropFilter: 'blur(8px)',
                 fontWeight: 600,
+                height: '36px',
                 textShadow: '0 1px 2px rgba(0, 0, 0, 0.4)'
               }}
             >
@@ -131,6 +127,7 @@ export default function ApartmentHero({ apartment }) {
                 borderColor: 'rgba(255, 255, 255, 0.35)',
                 backdropFilter: 'blur(8px)',
                 fontWeight: 600,
+                height: '36px',
                 textShadow: '0 1px 2px rgba(0, 0, 0, 0.4)'
               }}
             >
@@ -148,6 +145,7 @@ export default function ApartmentHero({ apartment }) {
                 color: 'var(--primary-blue)',
                 borderColor: '#FFFFFF',
                 fontWeight: 700,
+                height: '36px',
                 boxShadow: '0 4px 12px rgba(0, 0, 0, 0.25)'
               }}
             >

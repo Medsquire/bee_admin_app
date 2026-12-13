@@ -16,9 +16,9 @@ export default function PropertyBreadcrumbs({ isOverHero = false }) {
 
   const isDark = theme === 'dark';
 
-  const currentApartment = apartments.find((a) => a.id === selectedApartmentId);
-  const currentBlock = currentApartment?.blocks.find((b) => b.id === selectedBlockId);
-  const currentFloor = currentBlock?.floors.find((f) => f.id === selectedFloorId);
+  const currentApartment = apartments.find((a) => String(a.id) === String(selectedApartmentId));
+  const currentBlock = currentApartment?.blocks?.find((b) => String(b.id) === String(selectedBlockId));
+  const currentFloor = currentBlock?.floors?.find((f) => String(f.id) === String(selectedFloorId));
 
   const handleBack = () => {
     if (selectedFloorId) {
@@ -37,7 +37,7 @@ export default function PropertyBreadcrumbs({ isOverHero = false }) {
   const separatorColor = isOverHero ? 'rgba(255, 255, 255, 0.6)' : 'var(--text-muted)';
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', flex: '1 1 0%', minWidth: 0 }}>
       <button
         type="button"
         className="btn btn-secondary btn-sm property-hero-back-btn"
@@ -71,7 +71,8 @@ export default function PropertyBreadcrumbs({ isOverHero = false }) {
         style={{
           display: 'flex',
           alignItems: 'center',
-          gap: '0.45rem',
+          flexWrap: 'wrap',
+          gap: '0.35rem 0.45rem',
           fontSize: '0.8125rem'
         }}
       >

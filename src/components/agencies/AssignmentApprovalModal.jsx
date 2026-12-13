@@ -116,7 +116,7 @@ export default function AssignmentApprovalModal() {
                 {assignment.propertyName} ({assignment.propertyCode})
               </div>
               <div className="text-xs text-muted" style={{ marginTop: '0.15rem' }}>
-                Assignment Type: {assignment.assignmentType} • Submitted: {assignment.submissionDate || 'Recently'}
+                Submitted: {assignment.submissionDate || 'Recently'}
               </div>
             </div>
 

@@ -7,18 +7,18 @@ import {
   SERVICE_CATEGORIES,
   BUSINESS_TYPES,
   AGENT_TYPES,
-  PREFERRED_CONTACT_METHODS,
   REGISTRATION_STATUSES,
   AGENCY_DOCUMENT_TYPES
 } from '../../data/constants';
 import {
   User,
   Building2,
-  Phone,
+  Layers,
   Wrench,
   FileText,
   CheckCircle2,
   Plus,
+  Edit2,
   Trash2,
   Upload,
   AlertCircle,
@@ -27,9 +27,93 @@ import {
   Info
 } from 'lucide-react';
 
+function splitFullName(fullName) {
+  const cleaned = String(fullName || '').trim().replace(/\s+/g, ' ');
+  if (!cleaned) return { firstName: '', lastName: '' };
+  const parts = cleaned.split(' ');
+  return {
+    firstName: parts[0] || '',
+    lastName: parts.slice(1).join(' ')
+  };
+}
+
+const AVAILABILITY_HOURS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
+const AVAILABILITY_MINUTES = ['00', '15', '30', '45'];
+const AVAILABILITY_PERIODS = ['AM', 'PM'];
+
+function toMinutes24(hour, minute, period) {
+  if (!hour) return null;
+  let h = Number(hour) % 12;
+  if (String(period || 'AM').toUpperCase() === 'PM') h += 12;
+  return h * 60 + Number(minute || 0);
+}
+
+function formatAvailabilityString(srv) {
+  const hasTimes = Boolean(srv.startHour && srv.endHour);
+  const timePart = hasTimes
+    ? `${String(srv.startHour).padStart(2, '0')}:${srv.startMinute || '00'} ${srv.startPeriod || 'AM'} - ${String(srv.endHour).padStart(2, '0')}:${srv.endMinute || '00'} ${srv.endPeriod || 'PM'}`
+    : '';
+  let weekendPart = '';
+  if (srv.weekendAvailability === 'Available') {
+    const days = [];
+    if (srv.weekendSaturday) days.push('Sat');
+    if (srv.weekendSunday) days.push('Sun');
+    weekendPart = days.length > 0 ? `Weekend: ${days.join(', ')}` : 'Weekend: Available';
+  } else if (srv.weekendAvailability === 'Not Available') {
+    weekendPart = 'Weekend: Not Available';
+  }
+  if (timePart && weekendPart) return `${timePart} | ${weekendPart}`;
+  if (timePart) return timePart;
+  if (weekendPart) return weekendPart;
+  return srv.legacyAvailability || srv.availability || '';
+}
+
+function parseAvailabilityString(str = '') {
+  const base = {
+    startHour: '',
+    startMinute: '00',
+    startPeriod: 'AM',
+    endHour: '',
+    endMinute: '00',
+    endPeriod: 'PM',
+    weekendAvailability: '',
+    weekendSaturday: false,
+    weekendSunday: false,
+    legacyAvailability: ''
+  };
+  const text = String(str || '').trim();
+  if (!text) return base;
+
+  const timeMatch = text.match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)\s*[-–to]+\s*(\d{1,2})(?::(\d{2}))?\s*(AM|PM)/i);
+  if (timeMatch) {
+    const sh = Number(timeMatch[1]);
+    const eh = Number(timeMatch[4]);
+    base.startHour = sh >= 1 && sh <= 12 ? String(sh).padStart(2, '0') : '';
+    base.startMinute = AVAILABILITY_MINUTES.includes(timeMatch[2]) ? timeMatch[2] : '00';
+    base.startPeriod = timeMatch[3].toUpperCase();
+    base.endHour = eh >= 1 && eh <= 12 ? String(eh).padStart(2, '0') : '';
+    base.endMinute = AVAILABILITY_MINUTES.includes(timeMatch[5]) ? timeMatch[5] : '00';
+    base.endPeriod = timeMatch[6].toUpperCase();
+  }
+
+  if (/weekend:\s*not available/i.test(text)) {
+    base.weekendAvailability = 'Not Available';
+  } else if (/weekend:/i.test(text)) {
+    base.weekendAvailability = 'Available';
+    base.weekendSaturday = /\b(sat|saturday)\b/i.test(text);
+    base.weekendSunday = /\b(sun|sunday)\b/i.test(text);
+  }
+
+  if (!timeMatch && !base.weekendAvailability) {
+    base.legacyAvailability = text;
+  }
+  return base;
+}
+
 function createEmptyAgencyForm() {
   return {
     agent: {
+      fullName: '',
       firstName: '',
       lastName: '',
       profilePhoto: null,
@@ -37,7 +121,6 @@ function createEmptyAgencyForm() {
       phone: '',
       alternatePhone: '',
       email: '',
-      preferredLanguage: '',
       agentType: '',
       employeeId: '',
       emergencyContactName: '',
@@ -80,6 +163,7 @@ function createEmptyAgencyForm() {
     },
     services: [],
     documents: [],
+    propertyAssignments: [],
     registrationRefNumber: '',
     submissionDate: '',
     registrationStatus: '',
@@ -97,7 +181,17 @@ function createEmptyNewService() {
     coverageArea: '',
     experienceYears: '',
     certifications: '',
-    availability: ''
+    availability: '',
+    startHour: '',
+    startMinute: '00',
+    startPeriod: 'AM',
+    endHour: '',
+    endMinute: '00',
+    endPeriod: 'PM',
+    weekendAvailability: '',
+    weekendSaturday: false,
+    weekendSunday: false,
+    legacyAvailability: ''
   };
 }
 
@@ -122,6 +216,7 @@ function hasAnyAgencyValues(data) {
   if (data.termsAccepted || data.declarationAccepted) return true;
   if ((data.services || []).length > 0) return true;
   if ((data.documents || []).length > 0) return true;
+  if ((data.propertyAssignments || []).length > 0) return true;
   return false;
 }
 
@@ -130,23 +225,22 @@ export default function AgencyOnboardingModal() {
     agencyOnboardingModal,
     setAgencyOnboardingModal,
     agencies,
+    apartments,
     addAgency,
     updateAgency,
     allCategoryNames,
     setAddServiceCategoryModal,
     agencyBusinessTypes,
-    agencyAgentTypes,
-    agencyContactMethods
+    agencyAgentTypes
   } = useApp();
 
   const availableBusinessTypes = agencyBusinessTypes || BUSINESS_TYPES;
   const availableAgentTypes = agencyAgentTypes || AGENT_TYPES;
-  const availableContactMethods = agencyContactMethods || PREFERRED_CONTACT_METHODS;
 
   const { isOpen, mode, agencyId } = agencyOnboardingModal;
   const isEditMode = mode === 'edit';
 
-  const [activeStep, setActiveStep] = useState(1); // 1: Personal, 2: Company, 3: Contact, 4: Services, 5: Documents, 6: Review
+  const [activeStep, setActiveStep] = useState(1); // 1: Personal, 2: Company, 3: Services, 4: Documents, 5: Property Assignment, 6: Review
   const [formError, setFormError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingDocs, setIsUploadingDocs] = useState(false);
@@ -167,6 +261,7 @@ export default function AgencyOnboardingModal() {
 
   // State for Service builder
   const [newService, setNewService] = useState(createEmptyNewService);
+  const [editingServiceId, setEditingServiceId] = useState(null);
 
   // State for Document builder
   const [newDoc, setNewDoc] = useState(createEmptyNewDoc);
@@ -176,6 +271,8 @@ export default function AgencyOnboardingModal() {
       hydratedKeyRef.current = '';
       hasUserEditedRef.current = false;
       setShowDraftConfirm(false);
+      setEditingServiceId(null);
+      setNewService(createEmptyNewService());
       setFormError('');
       return;
     }
@@ -183,19 +280,30 @@ export default function AgencyOnboardingModal() {
     if (isEditMode && agencyId) {
       const ag = agencies.find((a) => a.id === agencyId);
       if (ag) {
-        const key = `${ag.id}|${ag.name || ''}|${ag.services?.length || 0}|${ag.documents?.length || 0}|${ag.company?.name || ''}|${ag.agent?.firstName || ''}`;
+        const key = `${ag.id}|${ag.name || ''}|${ag.services?.length || 0}|${ag.documents?.length || 0}|${ag.propertyAssignments?.length || 0}|${ag.company?.name || ''}|${ag.agent?.fullName || ag.agent?.firstName || ''}`;
         if (!hasUserEditedRef.current && hydratedKeyRef.current !== key) {
           const isDraftRecord = ag.registrationStatus === 'Draft';
+          const resolvedFullName = (
+            ag.agent?.fullName ||
+            `${ag.agent?.firstName || ''} ${ag.agent?.lastName || ''}`.trim() ||
+            ag.contactPerson ||
+            ''
+          ).trim();
+          const splitLoadedName = splitFullName(resolvedFullName);
           const hydrated = {
             agent: ag.agent
               ? {
                   ...createEmptyAgencyForm().agent,
-                  ...ag.agent
+                  ...ag.agent,
+                  fullName: resolvedFullName,
+                  firstName: ag.agent.firstName || splitLoadedName.firstName,
+                  lastName: ag.agent.lastName || splitLoadedName.lastName
                 }
               : {
                   ...createEmptyAgencyForm().agent,
-                  firstName: ag.contactPerson?.split(' ')[0] || '',
-                  lastName: ag.contactPerson?.split(' ').slice(1).join(' ') || '',
+                  fullName: resolvedFullName,
+                  firstName: splitLoadedName.firstName,
+                  lastName: splitLoadedName.lastName,
                   phone: ag.phone || '',
                   email: ag.email || ''
                 },
@@ -236,6 +344,12 @@ export default function AgencyOnboardingModal() {
                   ...d,
                   rawFileUrl: unresolveFileUrl(d.rawFileUrl || d.fileUrl || ''),
                   fileUrl: resolveFileUrl(d.rawFileUrl || d.fileUrl || '')
+                }))
+              : [],
+            propertyAssignments: Array.isArray(ag.propertyAssignments)
+              ? ag.propertyAssignments.map((pa) => ({
+                  ...pa,
+                  propertyId: String(pa.propertyId || '')
                 }))
               : [],
             registrationRefNumber: ag.registrationRefNumber || '',
@@ -291,7 +405,7 @@ export default function AgencyOnboardingModal() {
     }
   };
 
-  // Add Service to repeatable list
+  // Add or update Service in repeatable list
   const handleAddService = (e) => {
     e.preventDefault();
     if (!newService.category) {
@@ -299,8 +413,33 @@ export default function AgencyOnboardingModal() {
       return;
     }
 
+    const hasStart = Boolean(newService.startHour);
+    const hasEnd = Boolean(newService.endHour);
+    if ((hasStart && !hasEnd) || (!hasStart && hasEnd)) {
+      setFormError('Please select both Start Time and End Time for Service Availability.');
+      return;
+    }
+    if (hasStart && hasEnd) {
+      const startMins = toMinutes24(newService.startHour, newService.startMinute, newService.startPeriod);
+      const endMins = toMinutes24(newService.endHour, newService.endMinute, newService.endPeriod);
+      if (endMins <= startMins) {
+        setFormError('Service End Time must be later than Start Time.');
+        return;
+      }
+    }
+    if (
+      newService.weekendAvailability === 'Available' &&
+      !newService.weekendSaturday &&
+      !newService.weekendSunday
+    ) {
+      setFormError('Please select Saturday and/or Sunday for Weekend Availability.');
+      return;
+    }
+
+    const formattedAvailability = formatAvailabilityString(newService);
+
     const srv = {
-      id: `srv-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      id: editingServiceId || `srv-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       category: newService.category,
       specialization: newService.specialization.trim() || `${newService.category} Operations`,
       description: newService.description.trim(),
@@ -308,21 +447,108 @@ export default function AgencyOnboardingModal() {
       coverageArea: newService.coverageArea.trim() || 'All Residential Zones',
       experienceYears: Number(newService.experienceYears) || 0,
       certifications: newService.certifications.trim(),
-      availability: newService.availability.trim()
+      availability: formattedAvailability
     };
 
-    setFormData({
-      ...formData,
-      services: [...formData.services, srv]
-    });
+    if (editingServiceId) {
+      setFormData({
+        ...formData,
+        services: formData.services.map((s) => (s.id === editingServiceId ? srv : s))
+      });
+      setEditingServiceId(null);
+    } else {
+      setFormData({
+        ...formData,
+        services: [...formData.services, srv]
+      });
+    }
 
     setNewService(createEmptyNewService());
   };
 
+  const handleEditService = (srv) => {
+    const parsedAvail = parseAvailabilityString(srv.availability);
+    setFormError('');
+    setEditingServiceId(srv.id);
+    setNewService({
+      category: srv.category || '',
+      specialization: srv.specialization || '',
+      description: srv.description || '',
+      otherServiceName: srv.otherServiceName || '',
+      coverageArea: srv.coverageArea || '',
+      experienceYears: srv.experienceYears !== undefined ? String(srv.experienceYears) : '',
+      certifications: srv.certifications || '',
+      availability: srv.availability || '',
+      ...parsedAvail
+    });
+  };
+
   const handleRemoveService = (serviceId) => {
+    if (editingServiceId === serviceId) {
+      setEditingServiceId(null);
+      setNewService(createEmptyNewService());
+    }
     setFormData({
       ...formData,
       services: formData.services.filter((s) => s.id !== serviceId)
+    });
+  };
+
+  const isPropertyEligibleForAssignment = (apt) => {
+    if (!apt || !apt.id || !String(apt.name || '').trim()) return false;
+    const statusLower = String(apt.status || '').trim().toLowerCase();
+    return !['draft', 'inactive', 'archived', 'suspended', 'deleted'].includes(statusLower);
+  };
+
+  const handleTogglePropertyAssignment = (apt) => {
+    const aptIdStr = String(apt.id);
+    const exists = (formData.propertyAssignments || []).some(
+      (pa) => String(pa.propertyId) === aptIdStr || (apt.code && pa.propertyCode === apt.code)
+    );
+    if (exists) {
+      setFormData({
+        ...formData,
+        propertyAssignments: (formData.propertyAssignments || []).filter(
+          (pa) => !(String(pa.propertyId) === aptIdStr || (apt.code && pa.propertyCode === apt.code))
+        )
+      });
+      return;
+    }
+
+    const categories = Array.from(new Set((formData.services || []).map((s) => s.category).filter(Boolean)));
+    const newAssignment = {
+      id: `pa-temp-${aptIdStr}`,
+      organization: 'Bee Property Management',
+      propertyId: aptIdStr,
+      propertyName: apt.name || '',
+      propertyCode: apt.code || '',
+      propertyType: apt.propertyType || 'Residential Apartment',
+      propertyAddress: apt.address || '',
+      city: apt.city || '',
+      state: apt.state || '',
+      assignmentType: 'Property Assignment',
+      assignedBlocks: (apt.blocks || []).map((b) => String(b.name || b.id)),
+      assignedFloorsZones: 'All Floors & Common Areas',
+      assignedFacilitiesAreas: [],
+      startDate: new Date().toISOString().split('T')[0],
+      endDate: '',
+      requestedServices: categories,
+      approvedServices: [],
+      approvedBlocks: [],
+      propertyContactPerson: apt.propertyManager || '',
+      propertyContactNumber: apt.propertyManagerContact || '',
+      propertyManagerSponsor: apt.propertyManager || 'Property Manager',
+      supportingDocs: [],
+      reason: 'Assigned during agency onboarding.',
+      status:
+        formData.registrationStatus === 'Approved for Property Assignment'
+          ? 'Approved'
+          : 'Submitted for Approval'
+    };
+
+    setFormData({
+      ...formData,
+      propertyAssignments: [...(formData.propertyAssignments || []), newAssignment]
     });
   };
 
@@ -405,12 +631,61 @@ export default function AgencyOnboardingModal() {
   };
 
   const buildSubmissionPayload = async (finalStatus) => {
+    const resolvedFullName = (
+      formData.agent.fullName ||
+      `${formData.agent.firstName || ''} ${formData.agent.lastName || ''}`.trim()
+    ).trim();
+    const { firstName, lastName } = splitFullName(resolvedFullName);
+    const categories = Array.from(new Set(formData.services.map((s) => s.category).filter(Boolean)));
+    const mappedAssignments = (formData.propertyAssignments || []).map((pa) => ({
+      ...pa,
+      requestedServices:
+        Array.isArray(pa.requestedServices) && pa.requestedServices.length > 0
+          ? pa.requestedServices
+          : categories,
+      status:
+        pa.id && !String(pa.id).startsWith('pa-temp-')
+          ? pa.status
+          : finalStatus === 'Draft'
+          ? 'Draft'
+          : finalStatus === 'Approved for Property Assignment'
+          ? 'Approved'
+          : 'Submitted for Approval'
+    }));
+
     return {
       name: (formData.company.name || '').trim(),
       category: formData.services[0]?.category || '',
-      categories: Array.from(new Set(formData.services.map((s) => s.category).filter(Boolean))),
+      categories,
       totalPersonnel: Number(formData.company.numberOfEmployees) || 0,
       ...formData,
+      agent: {
+        ...formData.agent,
+        fullName: resolvedFullName,
+        firstName,
+        lastName
+      },
+      company: {
+        ...formData.company,
+        registeredCompanyName: formData.company.registeredCompanyName || formData.company.name.trim()
+      },
+      contacts: {
+        ...formData.contacts,
+        primaryContactName: resolvedFullName || formData.contacts.primaryContactName || '',
+        primaryContactDesignation:
+          formData.agent.designation.trim() || formData.contacts.primaryContactDesignation || '',
+        primaryContactMobile:
+          formData.agent.phone.trim() ||
+          formData.company.companyPhone.trim() ||
+          formData.contacts.primaryContactMobile ||
+          '',
+        primaryContactEmail:
+          formData.agent.email.trim() ||
+          formData.company.companyEmail.trim() ||
+          formData.contacts.primaryContactEmail ||
+          ''
+      },
+      propertyAssignments: mappedAssignments,
       registrationRefNumber:
         formData.registrationRefNumber ||
         `REG-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
@@ -459,15 +734,14 @@ export default function AgencyOnboardingModal() {
     }
 
     if (
-      !formData.agent.firstName.trim() ||
-      !formData.agent.lastName.trim() ||
+      !(formData.agent.fullName || '').trim() ||
       !formData.agent.designation.trim() ||
       !formData.agent.phone.trim() ||
       !formData.agent.email.trim() ||
       !formData.agent.agentType
     ) {
       setActiveStep(1);
-      setFormError('Please complete all required Personal Information fields including Agent Type.');
+      setFormError('Please complete all required Personal Information fields including Full Name and Agent Type.');
       return;
     }
 
@@ -487,20 +761,9 @@ export default function AgencyOnboardingModal() {
       return;
     }
 
-    if (
-      !formData.contacts.primaryContactName.trim() ||
-      !formData.contacts.primaryContactDesignation.trim() ||
-      !formData.contacts.primaryContactMobile.trim() ||
-      !formData.contacts.primaryContactEmail.trim()
-    ) {
-      setActiveStep(3);
-      setFormError('Please complete all required Primary Contact Details.');
-      return;
-    }
-
     if (formData.services.length === 0) {
-      setActiveStep(4);
-      setFormError('Please add at least one Service Category in Section 4.');
+      setActiveStep(3);
+      setFormError('Please add at least one Service Category in Section 3.');
       return;
     }
 
@@ -538,9 +801,9 @@ export default function AgencyOnboardingModal() {
   const steps = [
     { num: 1, label: '1. Personal Info', icon: User },
     { num: 2, label: '2. Company Details', icon: Building2 },
-    { num: 3, label: '3. Contact Details', icon: Phone },
-    { num: 4, label: '4. Services Offered', icon: Wrench },
-    { num: 5, label: '5. Document Uploads', icon: FileText },
+    { num: 3, label: '3. Services Offered', icon: Wrench },
+    { num: 4, label: '4. Document Uploads', icon: FileText },
+    { num: 5, label: '5. Property Assignment', icon: Layers },
     { num: 6, label: '6. Review & Submit', icon: CheckCircle2 }
   ];
 
@@ -618,41 +881,31 @@ export default function AgencyOnboardingModal() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               <div>
                 <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
-                  Stage 1 — 1. Personal Information
+                  1. Personal Information
                 </h3>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
                 <div>
-                  <label className="form-label">First Name <span style={{ color: 'var(--error)' }}>*</span></label>
+                  <label className="form-label">Full Name <span style={{ color: 'var(--error)' }}>*</span></label>
                   <input
                     type="text"
                     className="form-input"
-                    placeholder="Enter first name"
-                    value={formData.agent.firstName}
-                    onChange={(e) =>
+                    placeholder="Enter full name"
+                    value={formData.agent.fullName}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const parts = splitFullName(val);
                       setFormData({
                         ...formData,
-                        agent: { ...formData.agent, firstName: e.target.value }
-                      })
-                    }
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Last Name <span style={{ color: 'var(--error)' }}>*</span></label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="Enter last name"
-                    value={formData.agent.lastName}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        agent: { ...formData.agent, lastName: e.target.value }
-                      })
-                    }
+                        agent: {
+                          ...formData.agent,
+                          fullName: val,
+                          firstName: parts.firstName,
+                          lastName: parts.lastName
+                        }
+                      });
+                    }}
                     required
                   />
                 </div>
@@ -692,7 +945,7 @@ export default function AgencyOnboardingModal() {
                 </div>
 
                 <div>
-                  <label className="form-label">Alternate Contact Number (Optional)</label>
+                  <label className="form-label">Alternate Contact Number</label>
                   <input
                     type="tel"
                     className="form-input"
@@ -754,22 +1007,6 @@ export default function AgencyOnboardingModal() {
                       setFormData({
                         ...formData,
                         agent: { ...formData.agent, employeeId: e.target.value }
-                      })
-                    }
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Preferred Communication Language</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="Enter preferred language"
-                    value={formData.agent.preferredLanguage}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        agent: { ...formData.agent, preferredLanguage: e.target.value }
                       })
                     }
                   />
@@ -858,7 +1095,7 @@ export default function AgencyOnboardingModal() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               <div>
                 <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
-                  Stage 1 — 2. Company Details
+                  2. Company Details
                 </h3>
               </div>
 
@@ -877,22 +1114,6 @@ export default function AgencyOnboardingModal() {
                       })
                     }
                     required
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Registered Company Name</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="Enter registered legal name"
-                    value={formData.company.registeredCompanyName}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        company: { ...formData.company, registeredCompanyName: e.target.value }
-                      })
-                    }
                   />
                 </div>
 
@@ -932,7 +1153,7 @@ export default function AgencyOnboardingModal() {
                 </div>
 
                 <div>
-                  <label className="form-label">GSTIN (Conditional)</label>
+                  <label className="form-label">GSTIN</label>
                   <input
                     type="text"
                     className="form-input"
@@ -948,7 +1169,7 @@ export default function AgencyOnboardingModal() {
                 </div>
 
                 <div>
-                  <label className="form-label">PAN (Conditional)</label>
+                  <label className="form-label">PAN</label>
                   <input
                     type="text"
                     className="form-input"
@@ -1030,7 +1251,7 @@ export default function AgencyOnboardingModal() {
                 </div>
 
                 <div>
-                  <label className="form-label">Company Website (Optional)</label>
+                  <label className="form-label">Company Website</label>
                   <input
                     type="url"
                     className="form-input"
@@ -1063,7 +1284,7 @@ export default function AgencyOnboardingModal() {
                 </div>
 
                 <div>
-                  <label className="form-label">Company Address Line 2 (Optional)</label>
+                  <label className="form-label">Company Address Line 2</label>
                   <input
                     type="text"
                     className="form-input"
@@ -1147,38 +1368,6 @@ export default function AgencyOnboardingModal() {
                 </div>
 
                 <div>
-                  <label className="form-label">Authorized Signatory Name</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="Enter authorized signatory name"
-                    value={formData.company.authorizedSignatoryName}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        company: { ...formData.company, authorizedSignatoryName: e.target.value }
-                      })
-                    }
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Authorized Signatory Designation</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="Enter signatory designation"
-                    value={formData.company.authorizedSignatoryDesignation}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        company: { ...formData.company, authorizedSignatoryDesignation: e.target.value }
-                      })
-                    }
-                  />
-                </div>
-
-                <div>
                   <label className="form-label">Company Description</label>
                   <textarea
                     className="form-input"
@@ -1197,192 +1386,12 @@ export default function AgencyOnboardingModal() {
             </div>
           )}
 
-          {/* STEP 3: CONTACT DETAILS */}
+          {/* STEP 3: SERVICES OFFERED (REPEATABLE LIST) */}
           {activeStep === 3 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               <div>
                 <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
-                  Stage 1 — 3. Contact Details
-                </h3>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem' }}>
-                <div>
-                  <label className="form-label">Primary Contact Name <span style={{ color: 'var(--error)' }}>*</span></label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="Enter contact person name"
-                    value={formData.contacts.primaryContactName}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        contacts: { ...formData.contacts, primaryContactName: e.target.value }
-                      })
-                    }
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Primary Contact Designation <span style={{ color: 'var(--error)' }}>*</span></label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="Enter contact designation"
-                    value={formData.contacts.primaryContactDesignation}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        contacts: { ...formData.contacts, primaryContactDesignation: e.target.value }
-                      })
-                    }
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Primary Contact Mobile <span style={{ color: 'var(--error)' }}>*</span></label>
-                  <input
-                    type="tel"
-                    className="form-input"
-                    placeholder="Enter mobile number"
-                    value={formData.contacts.primaryContactMobile}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        contacts: { ...formData.contacts, primaryContactMobile: e.target.value }
-                      })
-                    }
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Primary Contact Email <span style={{ color: 'var(--error)' }}>*</span></label>
-                  <input
-                    type="email"
-                    className="form-input"
-                    placeholder="Enter email address"
-                    value={formData.contacts.primaryContactEmail}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        contacts: { ...formData.contacts, primaryContactEmail: e.target.value }
-                      })
-                    }
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Alternate Contact Person</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="Enter alternate contact person"
-                    value={formData.contacts.alternateContactPerson}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        contacts: { ...formData.contacts, alternateContactPerson: e.target.value }
-                      })
-                    }
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Alternate Contact Mobile</label>
-                  <input
-                    type="tel"
-                    className="form-input"
-                    placeholder="Enter alternate mobile number"
-                    value={formData.contacts.alternateContactMobile}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        contacts: { ...formData.contacts, alternateContactMobile: e.target.value }
-                      })
-                    }
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Accounts / Billing Contact Name</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="Enter billing contact name"
-                    value={formData.contacts.accountsBillingName}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        contacts: { ...formData.contacts, accountsBillingName: e.target.value }
-                      })
-                    }
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Accounts / Billing Email</label>
-                  <input
-                    type="email"
-                    className="form-input"
-                    placeholder="Enter billing email address"
-                    value={formData.contacts.accountsBillingEmail}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        contacts: { ...formData.contacts, accountsBillingEmail: e.target.value }
-                      })
-                    }
-                  />
-                </div>
-
-                <div>
-                  <label className="form-label">Preferred Contact Method</label>
-                  <select
-                    className="form-select"
-                    value={formData.contacts.preferredContactMethod}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        contacts: { ...formData.contacts, preferredContactMethod: e.target.value }
-                      })
-                    }
-                  >
-                    <option value="">Select Contact Method</option>
-                    {availableContactMethods.map((m) => (
-                      <option key={m} value={m}>{m}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="form-label">Preferred Contact Time</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="Enter preferred contact hours"
-                    value={formData.contacts.preferredContactTime}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        contacts: { ...formData.contacts, preferredContactTime: e.target.value }
-                      })
-                    }
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* STEP 4: SERVICES OFFERED (REPEATABLE LIST) */}
-          {activeStep === 4 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-              <div>
-                <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
-                  Stage 1 — 4. Types of Services Offered
+                  3. Types of Services Offered
                 </h3>
               </div>
 
@@ -1491,32 +1500,161 @@ export default function AgencyOnboardingModal() {
                     />
                   </div>
 
-                  <div>
-                    <label className="text-xs font-semibold text-muted">Service Availability</label>
-                    <input
-                      type="text"
-                      className="form-input"
-                      placeholder="Enter service availability"
-                      value={newService.availability}
-                      onChange={(e) => setNewService({ ...newService, availability: e.target.value })}
-                    />
+                  <div style={{ gridColumn: '1 / -1', padding: '0.85rem', backgroundColor: 'var(--bg-card)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)' }}>
+                    <label className="text-xs font-semibold text-muted" style={{ display: 'block', marginBottom: '0.5rem' }}>
+                      Service Availability (Operating Hours &amp; Weekend Schedule)
+                    </label>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem' }}>
+                      <div>
+                        <span className="text-xs text-muted" style={{ display: 'block', marginBottom: '0.25rem' }}>Start Time</span>
+                        <div style={{ display: 'flex', gap: '0.35rem' }}>
+                          <select
+                            aria-label="Service Start Hour"
+                            className="form-select"
+                            value={newService.startHour}
+                            onChange={(e) => setNewService({ ...newService, startHour: e.target.value })}
+                          >
+                            <option value="">Hr</option>
+                            {AVAILABILITY_HOURS.map((h) => (
+                              <option key={h} value={h}>{h}</option>
+                            ))}
+                          </select>
+                          <select
+                            aria-label="Service Start Minute"
+                            className="form-select"
+                            value={newService.startMinute}
+                            onChange={(e) => setNewService({ ...newService, startMinute: e.target.value })}
+                          >
+                            {AVAILABILITY_MINUTES.map((m) => (
+                              <option key={m} value={m}>{m}</option>
+                            ))}
+                          </select>
+                          <select
+                            aria-label="Service Start AM/PM"
+                            className="form-select"
+                            value={newService.startPeriod}
+                            onChange={(e) => setNewService({ ...newService, startPeriod: e.target.value })}
+                          >
+                            {AVAILABILITY_PERIODS.map((p) => (
+                              <option key={p} value={p}>{p}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <span className="text-xs text-muted" style={{ display: 'block', marginBottom: '0.25rem' }}>End Time</span>
+                        <div style={{ display: 'flex', gap: '0.35rem' }}>
+                          <select
+                            aria-label="Service End Hour"
+                            className="form-select"
+                            value={newService.endHour}
+                            onChange={(e) => setNewService({ ...newService, endHour: e.target.value })}
+                          >
+                            <option value="">Hr</option>
+                            {AVAILABILITY_HOURS.map((h) => (
+                              <option key={h} value={h}>{h}</option>
+                            ))}
+                          </select>
+                          <select
+                            aria-label="Service End Minute"
+                            className="form-select"
+                            value={newService.endMinute}
+                            onChange={(e) => setNewService({ ...newService, endMinute: e.target.value })}
+                          >
+                            {AVAILABILITY_MINUTES.map((m) => (
+                              <option key={m} value={m}>{m}</option>
+                            ))}
+                          </select>
+                          <select
+                            aria-label="Service End AM/PM"
+                            className="form-select"
+                            value={newService.endPeriod}
+                            onChange={(e) => setNewService({ ...newService, endPeriod: e.target.value })}
+                          >
+                            {AVAILABILITY_PERIODS.map((p) => (
+                              <option key={p} value={p}>{p}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <span className="text-xs text-muted" style={{ display: 'block', marginBottom: '0.25rem' }}>Weekend Availability</span>
+                        <select
+                          aria-label="Weekend Availability"
+                          className="form-select"
+                          value={newService.weekendAvailability}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setNewService({
+                              ...newService,
+                              weekendAvailability: val,
+                              weekendSaturday: val === 'Available' ? newService.weekendSaturday : false,
+                              weekendSunday: val === 'Available' ? newService.weekendSunday : false
+                            });
+                          }}
+                        >
+                          <option value="">Select Weekend Availability</option>
+                          <option value="Available">Available</option>
+                          <option value="Not Available">Not Available</option>
+                        </select>
+
+                        {newService.weekendAvailability === 'Available' && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginTop: '0.5rem' }}>
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.8125rem', cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(newService.weekendSaturday)}
+                                onChange={(e) =>
+                                  setNewService({ ...newService, weekendSaturday: e.target.checked })
+                                }
+                              />
+                              Saturday
+                            </label>
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.8125rem', cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(newService.weekendSunday)}
+                                onChange={(e) =>
+                                  setNewService({ ...newService, weekendSunday: e.target.checked })
+                                }
+                              />
+                              Sunday
+                            </label>
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-end', gap: '0.5rem' }}>
+                    {editingServiceId && (
+                      <button
+                        type="button"
+                        className="btn btn-cancel"
+                        onClick={() => {
+                          setEditingServiceId(null);
+                          setNewService(createEmptyNewService());
+                        }}
+                      >
+                        Cancel Edit
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-primary"
                       onClick={handleAddService}
-                      style={{ width: '100%' }}
+                      style={{ flex: 1 }}
                     >
                       <Plus size={16} />
-                      Add Service
+                      {editingServiceId ? 'Update Service' : 'Add Service'}
                     </button>
                   </div>
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-muted">Service Description (Optional)</label>
+                  <label className="text-xs font-semibold text-muted">Service Description</label>
                   <input
                     type="text"
                     className="form-input"
@@ -1566,14 +1704,24 @@ export default function AgencyOnboardingModal() {
                         )}
                       </div>
 
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm text-error"
-                        onClick={() => handleRemoveService(srv.id)}
-                        title="Remove Service"
-                      >
-                        <Trash2 size={16} color="var(--error)" />
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => handleEditService(srv)}
+                          title="Edit Service"
+                        >
+                          <Edit2 size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm text-error"
+                          onClick={() => handleRemoveService(srv.id)}
+                          title="Remove Service"
+                        >
+                          <Trash2 size={16} color="var(--error)" />
+                        </button>
+                      </div>
                     </div>
                   ))
                 )}
@@ -1581,12 +1729,12 @@ export default function AgencyOnboardingModal() {
             </div>
           )}
 
-          {/* STEP 5: DOCUMENT UPLOADS */}
-          {activeStep === 5 && (
+          {/* STEP 4: DOCUMENT UPLOADS */}
+          {activeStep === 4 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               <div>
                 <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
-                  Stage 1 — 5. Document Uploads
+                  4. Document Uploads
                 </h3>
               </div>
 
@@ -1726,12 +1874,126 @@ export default function AgencyOnboardingModal() {
             </div>
           )}
 
+          {/* STEP 5: PROPERTY ASSIGNMENT (CHECKBOX SELECTION) */}
+          {activeStep === 5 && (() => {
+            const assignedIds = new Set(
+              (formData.propertyAssignments || []).map((pa) => String(pa.propertyId))
+            );
+            const assignedCodes = new Set(
+              (formData.propertyAssignments || []).map((pa) => pa.propertyCode).filter(Boolean)
+            );
+            const selectableProperties = (apartments || []).filter(
+              (apt) =>
+                isPropertyEligibleForAssignment(apt) ||
+                assignedIds.has(String(apt.id)) ||
+                (apt.code && assignedCodes.has(apt.code))
+            );
+            const selectedCount = (formData.propertyAssignments || []).length;
+
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <div>
+                    <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
+                      5. Property Assignment
+                    </h3>
+                    <p className="text-xs text-muted" style={{ marginTop: '0.25rem' }}>
+                      Select one or more active properties this agency is assigned to serve.
+                    </p>
+                  </div>
+                  <span className="badge badge-blue">
+                    {selectedCount} {selectedCount === 1 ? 'Property' : 'Properties'} Selected
+                  </span>
+                </div>
+
+                {selectableProperties.length === 0 ? (
+                  <div
+                    className="text-xs text-muted"
+                    style={{
+                      padding: '1.5rem',
+                      borderRadius: 'var(--radius-md)',
+                      border: '1px dashed var(--border-color)',
+                      textAlign: 'center'
+                    }}
+                  >
+                    No active properties available for assignment.
+                  </div>
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
+                    {selectableProperties.map((apt) => {
+                      const isChecked =
+                        assignedIds.has(String(apt.id)) ||
+                        (apt.code && assignedCodes.has(apt.code));
+                      return (
+                        <label
+                          key={apt.id}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            gap: '0.65rem',
+                            padding: '0.85rem 1rem',
+                            borderRadius: 'var(--radius-md)',
+                            border: isChecked
+                              ? '1.5px solid var(--primary-blue)'
+                              : '1px solid var(--border-color)',
+                            backgroundColor: isChecked
+                              ? 'var(--primary-blue-subtle)'
+                              : 'var(--bg-card)',
+                            cursor: 'pointer',
+                            transition: 'border-color 0.15s ease, background-color 0.15s ease'
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => handleTogglePropertyAssignment(apt)}
+                            style={{ marginTop: '0.2rem', flexShrink: 0 }}
+                          />
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontWeight: 700, fontSize: '0.875rem', color: 'var(--dark-navy)' }}>
+                              {apt.name}
+                            </div>
+                            <div className="text-xs text-muted">
+                              {apt.code || 'Property'} • {apt.city || 'Active'}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {selectedCount > 0 && (
+                  <div
+                    style={{
+                      padding: '0.75rem 1rem',
+                      backgroundColor: 'var(--bg-subtle)',
+                      borderRadius: 'var(--radius-md)',
+                      border: '1px solid var(--border-color)'
+                    }}
+                  >
+                    <div className="text-xs font-semibold text-muted" style={{ marginBottom: '0.4rem' }}>
+                      SELECTED PROPERTIES ({selectedCount})
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      {(formData.propertyAssignments || []).map((pa) => (
+                        <span key={`${pa.propertyId}-${pa.propertyName}`} className="badge badge-blue">
+                          {pa.propertyName || pa.propertyId}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* STEP 6: REGISTRATION REVIEW & SUBMISSION */}
           {activeStep === 6 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               <div>
                 <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
-                  Stage 1 — 6. Registration Review & Declaration
+                  6. Registration Review &amp; Declaration
                 </h3>
               </div>
 
@@ -1764,7 +2026,7 @@ export default function AgencyOnboardingModal() {
                 <div>
                   <span className="text-xs text-muted">Contact Agent:</span>
                   <div style={{ fontWeight: 600 }}>
-                    {formData.agent.firstName} {formData.agent.lastName} ({formData.agent.phone})
+                    {formData.agent.fullName || `${formData.agent.firstName} ${formData.agent.lastName}`.trim() || 'Not specified'} ({formData.agent.phone || '—'})
                   </div>
                 </div>
 
@@ -1776,7 +2038,22 @@ export default function AgencyOnboardingModal() {
                 </div>
 
                 <div>
-                  <label className="text-xs text-muted">Registration Status:</label>
+                  <span className="text-xs text-muted">Assigned Properties:</span>
+                  <div style={{ fontWeight: 600, color: 'var(--dark-navy)' }}>
+                    {(formData.propertyAssignments || []).length} selected
+                  </div>
+                  {(formData.propertyAssignments || []).length > 0 && (
+                    <div className="text-xs text-muted" style={{ marginTop: '0.15rem' }}>
+                      {(formData.propertyAssignments || [])
+                        .map((pa) => pa.propertyName)
+                        .filter(Boolean)
+                        .join(', ')}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="text-xs text-muted">Registration Status <span style={{ color: 'var(--error)' }}>*</span>:</label>
                   <select
                     className="form-select"
                     value={formData.registrationStatus === 'Draft' ? '' : formData.registrationStatus}
@@ -1824,19 +2101,19 @@ export default function AgencyOnboardingModal() {
               <div
                 style={{
                   padding: '0.875rem 1rem',
-                  backgroundColor: 'var(--warning-bg)',
+                  backgroundColor: 'var(--light-blue)',
                   borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--warning-border)',
+                  border: '1px solid var(--primary-blue-border)',
                   fontSize: '0.75rem',
-                  color: 'var(--warning)',
+                  color: 'var(--dark-navy)',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '0.5rem'
                 }}
               >
-                <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                <AlertCircle size={16} style={{ flexShrink: 0, color: 'var(--primary-blue)' }} />
                 <span>
-                  <strong>CRITICAL RULE:</strong> Company registration approval and property assignment approval are separate. Submitting this registration does NOT automatically grant access to any residential property.
+                  Review the agency profile, offered service timings, uploaded documents, and selected properties before submitting.
                 </span>
               </div>
             </div>

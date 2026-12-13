@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useMemo, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { STORAGE_KEYS } from '../utils/storage';
+import { parseAdminRoute, buildAdminUrl } from '../utils/router';
 import adminApi, {
   getAuthToken,
   setAuthToken,
@@ -107,9 +108,16 @@ function normalizeBlock(block) {
   const vacantFlats = floors.length
     ? floors.reduce((sum, fl) => sum + (fl.vacantFlats || 0), 0)
     : Number(block.vacantFlats) || 0;
+  const lifts = Array.isArray(block.lifts) ? block.lifts : [];
+  const elevatorsCount =
+    block.elevators !== undefined && block.elevators !== null && block.elevators !== ''
+      ? Number(block.elevators)
+      : lifts.length;
   return {
     ...block,
     floors,
+    lifts,
+    elevators: Number.isNaN(elevatorsCount) ? lifts.length : elevatorsCount,
     floorsCount: floors.length || Number(block.floorsCount) || 0,
     flatsCount,
     occupiedFlats,
@@ -149,6 +157,7 @@ function normalizeRwa(rwa) {
         status: m.status === 'Inactive' ? 'Inactive' : 'Active',
         membershipStartDate: m.membershipStartDate || '',
         membershipEndDate: m.membershipEndDate || '',
+        hasCustomPassword: Boolean(m.hasCustomPassword),
         email: m.email || '',
         phone: m.phone || '',
         flat: m.flat || ''
@@ -217,6 +226,10 @@ function normalizeProperty(apt, existingApt = null) {
     longitude: apt.longitude !== undefined ? apt.longitude : existingApt?.longitude ?? null,
     blocks,
     documents,
+    parkingLevels: Array.isArray(apt.parkingLevels)
+      ? apt.parkingLevels
+      : existingApt?.parkingLevels || [],
+    lifts: Array.isArray(apt.lifts) ? apt.lifts : existingApt?.lifts || [],
     rwa,
     totalBlocks: blocks.length || Number(apt.totalBlocks) || 0,
     totalFloors: Math.max(totalFloors, Number(apt.totalFloors) || 0),
@@ -419,10 +432,17 @@ export function AppProvider({ children }) {
     pendingRegistrations: [],
     pendingPropertyAssignments: []
   });
-  const [isLoadingData, setIsLoadingData] = useState(false);
-
-  // Authentication State
   const [isAuthenticated, setIsAuthenticated] = useState(() => {
+    try {
+      return (
+        sessionStorage.getItem('bee_admin_auth') === 'true' &&
+        Boolean(getAuthToken())
+      );
+    } catch {
+      return false;
+    }
+  });
+  const [isLoadingData, setIsLoadingData] = useState(() => {
     try {
       return (
         sessionStorage.getItem('bee_admin_auth') === 'true' &&
@@ -502,14 +522,80 @@ export function AppProvider({ children }) {
     }
   }, [theme]);
 
-  // Navigation State
-  const [activePage, setActivePage] = useState('dashboard');
-  const [selectedApartmentId, setSelectedApartmentId] = useState(null);
-  const [selectedBlockId, setSelectedBlockId] = useState(null);
-  const [selectedFloorId, setSelectedFloorId] = useState(null);
+  // Navigation State (initialized from current browser URL for refresh & deep-link support)
+  const initialRoute = useMemo(() => parseAdminRoute(), []);
+  const intendedRouteRef = useRef(initialRoute.isLoginPath ? null : initialRoute);
+  const [activePage, setActivePage] = useState(initialRoute.activePage);
+  const [selectedApartmentId, setSelectedApartmentId] = useState(initialRoute.selectedApartmentId);
+  const [selectedBlockId, setSelectedBlockId] = useState(initialRoute.selectedBlockId);
+  const [selectedFloorId, setSelectedFloorId] = useState(initialRoute.selectedFloorId);
   const [selectedFlatNumber, setSelectedFlatNumber] = useState(null);
-  const [propertyActiveTab, setPropertyActiveTab] = useState('blocks');
+  const [propertyActiveTab, _setPropertyActiveTab] = useState(initialRoute.propertyActiveTab);
+  const [settingsActiveTab, _setSettingsActiveTab] = useState(initialRoute.settingsActiveTab || 'categories');
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+
+  const syncUrlFromRoute = useCallback(
+    (nextRoute, replace = false) => {
+      if (typeof window === 'undefined') return;
+      const targetUrl = buildAdminUrl({ isAuthenticated: true, ...nextRoute });
+      const currentUrl = `${window.location.pathname}${window.location.search}`;
+      if (currentUrl !== targetUrl) {
+        window.history[replace ? 'replaceState' : 'pushState'](null, '', targetUrl);
+      }
+    },
+    []
+  );
+
+  // Sync URL on mount / auth changes and handle browser Back/Forward navigation
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    if (!isAuthenticated) {
+      const parsed = parseAdminRoute();
+      if (!parsed.isLoginPath) {
+        intendedRouteRef.current = parsed;
+        window.history.replaceState(null, '', '/login');
+      }
+      return undefined;
+    }
+
+    syncUrlFromRoute(
+      {
+        activePage,
+        selectedApartmentId,
+        selectedBlockId,
+        selectedFloorId,
+        propertyActiveTab,
+        settingsActiveTab
+      },
+      true
+    );
+
+    const handlePopState = () => {
+      const next = parseAdminRoute();
+      if (next.isLoginPath) {
+        syncUrlFromRoute({ activePage: 'dashboard' }, true);
+        setActivePage('dashboard');
+        setSelectedApartmentId(null);
+        setSelectedBlockId(null);
+        setSelectedFloorId(null);
+        setSelectedFlatNumber(null);
+        _setPropertyActiveTab('blocks');
+        _setSettingsActiveTab('categories');
+        return;
+      }
+      setActivePage(next.activePage);
+      setSelectedApartmentId(next.selectedApartmentId);
+      setSelectedBlockId(next.selectedBlockId);
+      setSelectedFloorId(next.selectedFloorId);
+      setSelectedFlatNumber(null);
+      _setPropertyActiveTab(next.propertyActiveTab);
+      _setSettingsActiveTab(next.settingsActiveTab || 'categories');
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [isAuthenticated]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Global Search State
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
@@ -989,7 +1075,23 @@ export function AppProvider({ children }) {
       sessionStorage.setItem('bee_admin_user', JSON.stringify(userObj));
       setCurrentUser(userObj);
       setIsAuthenticated(true);
-      setActivePage('dashboard');
+
+      const postLoginRoute = intendedRouteRef.current || {
+        activePage: 'dashboard',
+        selectedApartmentId: null,
+        selectedBlockId: null,
+        selectedFloorId: null,
+        propertyActiveTab: 'blocks',
+        settingsActiveTab: 'categories'
+      };
+      intendedRouteRef.current = null;
+      setActivePage(postLoginRoute.activePage);
+      setSelectedApartmentId(postLoginRoute.selectedApartmentId);
+      setSelectedBlockId(postLoginRoute.selectedBlockId);
+      setSelectedFloorId(postLoginRoute.selectedFloorId);
+      _setPropertyActiveTab(postLoginRoute.propertyActiveTab || 'blocks');
+      _setSettingsActiveTab(postLoginRoute.settingsActiveTab || 'categories');
+      syncUrlFromRoute(postLoginRoute, true);
 
       await loadInitialData();
       return { success: true, user: userObj };
@@ -1017,11 +1119,17 @@ export function AppProvider({ children }) {
     setDashboardMetrics(null);
     setDashboardCharts(null);
     setPendingApprovals({ pendingRegistrations: [], pendingPropertyAssignments: [] });
+    intendedRouteRef.current = null;
     setSelectedApartmentId(null);
     setSelectedBlockId(null);
     setSelectedFloorId(null);
     setSelectedFlatNumber(null);
+    _setPropertyActiveTab('blocks');
+    _setSettingsActiveTab('categories');
     setActivePage('dashboard');
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', '/login');
+    }
   };
 
   // ==========================================
@@ -1446,40 +1554,115 @@ export function AppProvider({ children }) {
   // NAVIGATION ACTIONS
   // ==========================================
 
+  const setPropertyActiveTab = (tab) => {
+    const nextTab = tab || 'blocks';
+    _setPropertyActiveTab(nextTab);
+    syncUrlFromRoute({
+      activePage: 'properties',
+      selectedApartmentId,
+      selectedBlockId,
+      selectedFloorId,
+      propertyActiveTab: nextTab
+    });
+  };
+
+  const setSettingsActiveTab = (tab) => {
+    const nextTab = tab || 'categories';
+    _setSettingsActiveTab(nextTab);
+    syncUrlFromRoute({
+      activePage: 'settings',
+      settingsActiveTab: nextTab
+    });
+  };
+
   const navigateTo = (page, options = {}) => {
     setActivePage(page);
     setIsMobileSidebarOpen(false);
 
     if (page === 'properties') {
-      if (options.apartmentId) {
-        setSelectedApartmentId(options.apartmentId);
-        setSelectedBlockId(options.blockId || null);
-        setSelectedFloorId(options.floorId || null);
+      const shouldResetSelection =
+        options.apartmentId === null || (options.apartmentId === undefined && !options.tab);
+      const nextApt = shouldResetSelection
+        ? null
+        : options.apartmentId !== undefined
+        ? options.apartmentId
+        : selectedApartmentId;
+      const nextBlock = shouldResetSelection
+        ? null
+        : options.apartmentId
+        ? (options.blockId || null)
+        : selectedBlockId;
+      const nextFloor = shouldResetSelection
+        ? null
+        : options.apartmentId
+        ? (options.floorId || null)
+        : selectedFloorId;
+      const nextTab = options.tab || propertyActiveTab || 'blocks';
+      if (shouldResetSelection || options.apartmentId) {
+        setSelectedApartmentId(nextApt);
+        setSelectedBlockId(nextBlock);
+        setSelectedFloorId(nextFloor);
         setSelectedFlatNumber(options.flatNumber || null);
-        if (options.tab) {
-          setPropertyActiveTab(options.tab);
-        }
       }
+      if (options.tab) {
+        _setPropertyActiveTab(nextTab);
+      }
+      syncUrlFromRoute({
+        activePage: 'properties',
+        selectedApartmentId: nextApt,
+        selectedBlockId: nextBlock,
+        selectedFloorId: nextFloor,
+        propertyActiveTab: nextTab
+      });
+    } else {
+      syncUrlFromRoute({
+        activePage: page,
+        settingsActiveTab: page === 'settings' ? settingsActiveTab : 'categories'
+      });
     }
   };
 
   const selectApartment = (aptId) => {
+    setActivePage('properties');
     setSelectedApartmentId(aptId);
     setSelectedBlockId(null);
     setSelectedFloorId(null);
     setSelectedFlatNumber(null);
-    setPropertyActiveTab('blocks');
+    _setPropertyActiveTab('blocks');
+    syncUrlFromRoute({
+      activePage: 'properties',
+      selectedApartmentId: aptId,
+      selectedBlockId: null,
+      selectedFloorId: null,
+      propertyActiveTab: 'blocks'
+    });
   };
 
   const selectBlock = (blockId) => {
+    setActivePage('properties');
     setSelectedBlockId(blockId);
     setSelectedFloorId(null);
     setSelectedFlatNumber(null);
+    syncUrlFromRoute({
+      activePage: 'properties',
+      selectedApartmentId,
+      selectedBlockId: blockId,
+      selectedFloorId: null,
+      propertyActiveTab
+    });
   };
 
   const selectFloor = (floorId) => {
+    setActivePage('properties');
     setSelectedFloorId(floorId);
     setSelectedFlatNumber(null);
+    syncUrlFromRoute({
+      activePage: 'properties',
+      selectedApartmentId,
+      selectedBlockId,
+      selectedFloorId: floorId,
+      propertyActiveTab
+    });
   };
 
   const selectFlat = (apartment, block, floor, flat) => {
@@ -1492,13 +1675,34 @@ export function AppProvider({ children }) {
       setSelectedBlockId(null);
       setSelectedFloorId(null);
       setSelectedFlatNumber(null);
+      syncUrlFromRoute({
+        activePage: 'properties',
+        selectedApartmentId: null,
+        selectedBlockId: null,
+        selectedFloorId: null,
+        propertyActiveTab: 'blocks'
+      });
     } else if (level === 'apartment') {
       setSelectedBlockId(null);
       setSelectedFloorId(null);
       setSelectedFlatNumber(null);
+      syncUrlFromRoute({
+        activePage: 'properties',
+        selectedApartmentId,
+        selectedBlockId: null,
+        selectedFloorId: null,
+        propertyActiveTab
+      });
     } else if (level === 'block') {
       setSelectedFloorId(null);
       setSelectedFlatNumber(null);
+      syncUrlFromRoute({
+        activePage: 'properties',
+        selectedApartmentId,
+        selectedBlockId,
+        selectedFloorId: null,
+        propertyActiveTab
+      });
     }
   };
 
@@ -1528,36 +1732,84 @@ export function AppProvider({ children }) {
         }))
       : [];
 
-    const blocks = (data.blocks || []).map((b, bIdx) => ({
-      ...b,
-      apartmentId: b.apartmentId || null,
-      apartmentCode: b.apartmentCode || null,
-      code: (b.code || '').trim() || `Block-${(b.name || `${bIdx + 1}`).split(' ')[0]}`,
-      wing: b.wing || '',
-      elevators: Number(b.elevators) || 2,
-      powerBackup: b.powerBackup || '100% DG Backed',
-      security: b.security || 'Biometric + CCTV',
-      floorsCount: Number(b.floorsCount) || (b.floors?.length || 0),
-      flatsCount: Number(b.flatsCount) || 0,
-      occupiedFlats: Number(b.occupiedFlats) || 0,
-      vacantFlats: Number(b.vacantFlats) || 0,
-      activeMaintenance: Number(b.activeMaintenance) || 0,
-      status: b.status || 'Operational',
-      floors: (b.floors || []).map((fl) => ({
-        ...fl,
-        floorNumber: Number(fl.floorNumber) || 1,
-        totalFlats: Number(fl.totalFlats) || (fl.flats?.length || 0),
-        occupiedFlats: Number(fl.occupiedFlats) || 0,
-        vacantFlats: Number(fl.vacantFlats) || 0,
-        activeMaintenance: Number(fl.activeMaintenance) || 0,
-        flats: (fl.flats || []).map((f) => ({
-          ...f,
-          number: String(f.number),
-          status: f.status || 'Vacant',
-          activeMaintenance: Number(f.activeMaintenance) || 0
+    const blocks = (data.blocks || []).map((b, bIdx) => {
+      const liftsList = Array.isArray(b.lifts)
+        ? b.lifts.map((l, lIdx) => ({
+            id: l.id || `lft-${bIdx}-${lIdx}`,
+            name: (l.name || '').trim() || `Lift ${lIdx + 1}`,
+            liftType: l.liftType || 'Passenger Lift',
+            description: (l.description || '').trim(),
+            status: l.status || 'Operational'
+          }))
+        : [];
+      const explicitElevators =
+        b.elevators !== undefined && b.elevators !== null && b.elevators !== ''
+          ? Math.max(0, Number(b.elevators) || 0)
+          : liftsList.length;
+
+      return {
+        ...b,
+        apartmentId: b.apartmentId || null,
+        apartmentCode: b.apartmentCode || null,
+        code: (b.code || '').trim() || `Block-${(b.name || `${bIdx + 1}`).split(' ')[0]}`,
+        wing: b.wing || '',
+        elevators: Math.max(explicitElevators, liftsList.length),
+        lifts: liftsList,
+        powerBackup: b.powerBackup || '100% DG Backed',
+        security: b.security || 'Biometric + CCTV',
+        floorsCount: Number(b.floorsCount) || (b.floors?.length || 0),
+        flatsCount: Number(b.flatsCount) || 0,
+        occupiedFlats: Number(b.occupiedFlats) || 0,
+        vacantFlats: Number(b.vacantFlats) || 0,
+        activeMaintenance: Number(b.activeMaintenance) || 0,
+        status: b.status || 'Operational',
+        floors: (b.floors || []).map((fl) => ({
+          ...fl,
+          floorNumber: Number(fl.floorNumber) || 1,
+          totalFlats: Number(fl.totalFlats) || (fl.flats?.length || 0),
+          occupiedFlats: Number(fl.occupiedFlats) || 0,
+          vacantFlats: Number(fl.vacantFlats) || 0,
+          activeMaintenance: Number(fl.activeMaintenance) || 0,
+          flats: (fl.flats || []).map((f) => ({
+            ...f,
+            number: String(f.number),
+            status: f.status || 'Vacant',
+            activeMaintenance: Number(f.activeMaintenance) || 0
+          }))
         }))
-      }))
-    }));
+      };
+    });
+
+    const parkingLevels = Array.isArray(data.parkingLevels)
+      ? data.parkingLevels.map((pl, idx) => ({
+          id: pl.id || '',
+          blockId: pl.blockId || null,
+          name: (pl.name || '').trim() || `Parking Level ${idx + 1}`,
+          levelCode: (pl.levelCode || '').trim(),
+          sortOrder: Number(pl.sortOrder) || idx + 1,
+          twoWheelerCapacity: Math.max(0, Number(pl.twoWheelerCapacity) || 0),
+          fourWheelerCapacity: Math.max(0, Number(pl.fourWheelerCapacity) || 0),
+          visitorCapacity: Math.max(0, Number(pl.visitorCapacity) || 0),
+          slots: Array.isArray(pl.slots)
+            ? pl.slots.map((s, sIdx) => ({
+                id: s.id || '',
+                category: s.category || 'Four-Wheeler Parking',
+                slotNumber: (s.slotNumber || '').trim() || `S-${sIdx + 1}`,
+                status: s.status || 'Available'
+              }))
+            : []
+        }))
+      : [];
+
+    const propertyLifts = Array.isArray(data.lifts)
+      ? data.lifts.map((l, lIdx) => ({
+          id: l.id || '',
+          name: (l.name || '').trim() || `Lift ${lIdx + 1}`,
+          liftType: l.liftType || 'Passenger Lift',
+          description: (l.description || '').trim(),
+          status: l.status || 'Operational'
+        }))
+      : [];
 
     const documents = (data.documents || []).map((d) => ({
       id: d.id,
@@ -1610,7 +1862,9 @@ export function AppProvider({ children }) {
       internalNotes: data.internalNotes || '',
       rwaStatus: data.rwaStatus || 'Not Registered',
       blocks,
-      documents
+      documents,
+      parkingLevels,
+      lifts: propertyLifts
     };
   };
 
@@ -2005,6 +2259,54 @@ export function AppProvider({ children }) {
       fileSizeBytes: Number(d.fileSizeBytes) || 0
     }));
 
+    const propertyAssignments = Array.isArray(agencyData.propertyAssignments)
+      ? agencyData.propertyAssignments.map((pa) => ({
+          ...pa,
+          id: pa.id ? String(pa.id) : '',
+          organization: pa.organization || 'Bee Property Management',
+          propertyId: String(pa.propertyId || ''),
+          propertyName: pa.propertyName || '',
+          propertyCode: pa.propertyCode || '',
+          propertyType: pa.propertyType || '',
+          propertyAddress: pa.propertyAddress || '',
+          city: pa.city || '',
+          state: pa.state || '',
+          assignmentType: pa.assignmentType || 'Property Assignment',
+          assignedBlocks: Array.isArray(pa.assignedBlocks) ? pa.assignedBlocks : [],
+          assignedFloorsZones: pa.assignedFloorsZones || '',
+          assignedFacilitiesAreas: Array.isArray(pa.assignedFacilitiesAreas)
+            ? pa.assignedFacilitiesAreas
+            : [],
+          startDate: pa.startDate || new Date().toISOString().split('T')[0],
+          endDate: pa.endDate || '',
+          requestedServices: Array.isArray(pa.requestedServices) ? pa.requestedServices : [],
+          approvedServices: Array.isArray(pa.approvedServices) ? pa.approvedServices : [],
+          approvedBlocks: Array.isArray(pa.approvedBlocks) ? pa.approvedBlocks : [],
+          propertyContactPerson: pa.propertyContactPerson || '',
+          propertyContactNumber: pa.propertyContactNumber || '',
+          propertyManagerSponsor: pa.propertyManagerSponsor || '',
+          supportingDocs: Array.isArray(pa.supportingDocs) ? pa.supportingDocs : [],
+          reason: pa.reason || '',
+          reviewer: pa.reviewer || '',
+          comments: pa.comments || '',
+          restrictions: pa.restrictions || '',
+          status: pa.status || (isDraft ? 'Draft' : 'Submitted for Approval')
+        }))
+      : undefined;
+
+    const fullName = (
+      agencyData.agent?.fullName ||
+      `${agencyData.agent?.firstName || ''} ${agencyData.agent?.lastName || ''}`.trim()
+    ).trim();
+    const nameParts = fullName ? fullName.split(/\s+/) : [];
+    const agent = agencyData.agent
+      ? {
+          ...agencyData.agent,
+          firstName: agencyData.agent.firstName || nameParts[0] || '',
+          lastName: agencyData.agent.lastName || nameParts.slice(1).join(' ')
+        }
+      : undefined;
+
     const categories =
       Array.isArray(agencyData.categories) && agencyData.categories.filter(Boolean).length > 0
         ? agencyData.categories.filter(Boolean)
@@ -2017,18 +2319,19 @@ export function AppProvider({ children }) {
       categories,
       logoText: initials,
       contactPerson:
+        fullName ||
         agencyData.contactPerson ||
         `${agencyData.agent?.firstName || ''} ${agencyData.agent?.lastName || ''}`.trim() ||
         '',
       phone:
         agencyData.phone ||
-        agencyData.company?.companyPhone ||
         agencyData.agent?.phone ||
+        agencyData.company?.companyPhone ||
         '',
       email:
         agencyData.email ||
-        agencyData.company?.companyEmail ||
         agencyData.agent?.email ||
+        agencyData.company?.companyEmail ||
         '',
       agreementStatus: isDraft
         ? 'Draft'
@@ -2044,14 +2347,21 @@ export function AppProvider({ children }) {
           ? Number(agencyData.availablePersonnel)
           : Number(agencyData.totalPersonnel) || Number(company?.numberOfEmployees) || 0,
       onLeavePersonnel: Number(agencyData.onLeavePersonnel) || 0,
-      activeAssignmentsCount: Number(agencyData.activeAssignmentsCount) || 0,
+      activeAssignmentsCount:
+        propertyAssignments !== undefined
+          ? propertyAssignments.filter((pa) =>
+              ['Approved', 'Approved with Restrictions', 'Active'].includes(pa.status)
+            ).length
+          : Number(agencyData.activeAssignmentsCount) || 0,
       registrationStatus: agencyData.registrationStatus || 'Submitted',
       submissionDate: agencyData.submissionDate || new Date().toISOString().split('T')[0],
       termsAccepted: Boolean(agencyData.termsAccepted),
       declarationAccepted: Boolean(agencyData.declarationAccepted),
+      agent,
       company,
       services,
-      documents
+      documents,
+      propertyAssignments
     };
   };
 
@@ -2712,6 +3022,8 @@ export function AppProvider({ children }) {
     selectedFlatNumber,
     propertyActiveTab,
     setPropertyActiveTab,
+    settingsActiveTab,
+    setSettingsActiveTab,
     selectApartment,
     selectBlock,
     selectFloor,

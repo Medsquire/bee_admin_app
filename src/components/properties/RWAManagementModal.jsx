@@ -5,10 +5,8 @@ import { useApp } from '../../context/AppContext';
 import {
   Plus,
   Edit2,
-  Key,
   Check,
   X,
-  Info,
   Calendar
 } from 'lucide-react';
 
@@ -34,7 +32,8 @@ function createEmptyMemberForm(defaultPropertyId = '', defaultPropertyName = '')
     flat: '',
     status: 'Active',
     membershipStartDate: getTodayIso(),
-    membershipEndDate: ''
+    membershipEndDate: '',
+    hasCustomPassword: false
   };
 }
 
@@ -123,7 +122,8 @@ export default function RWAManagementModal() {
               blockName: m.blockName || '',
               status: m.status === 'Inactive' ? 'Inactive' : 'Active',
               membershipStartDate: m.membershipStartDate || '',
-              membershipEndDate: m.membershipEndDate || ''
+              membershipEndDate: m.membershipEndDate || '',
+              hasCustomPassword: Boolean(m.hasCustomPassword)
             }))
           : []
       });
@@ -209,7 +209,8 @@ export default function RWAManagementModal() {
       flat: member.flat || '',
       status: member.status === 'Inactive' ? 'Inactive' : 'Active',
       membershipStartDate: member.membershipStartDate || '',
-      membershipEndDate: member.membershipEndDate || ''
+      membershipEndDate: member.membershipEndDate || '',
+      hasCustomPassword: Boolean(member.hasCustomPassword)
     });
     setIsMemberFormOpen(true);
   };
@@ -286,7 +287,8 @@ export default function RWAManagementModal() {
       flat: memberForm.flat.trim(),
       status: memberForm.status === 'Inactive' ? 'Inactive' : 'Active',
       membershipStartDate: memberForm.membershipStartDate || '',
-      membershipEndDate: memberForm.membershipEndDate || ''
+      membershipEndDate: memberForm.membershipEndDate || '',
+      hasCustomPassword: Boolean(memberForm.hasCustomPassword)
     };
 
     const updatedCommittee =
@@ -798,33 +800,33 @@ export default function RWAManagementModal() {
                 </div>
               </div>
 
-              {/* Default Login Password Info Block (No Manual Credential Inputs) */}
-              <div
-                style={{
-                  padding: '0.75rem 1rem',
-                  backgroundColor: 'var(--bg-card)',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--primary-blue-border)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.625rem',
-                  flexWrap: 'wrap'
-                }}
-              >
-                <Key size={15} color="var(--primary-blue)" style={{ flexShrink: 0 }} />
-                <div style={{ flex: 1, fontSize: '0.8125rem' }}>
-                  <strong style={{ color: 'var(--dark-navy)' }}>
-                    Default Login Password:{' '}
-                    <span style={{ color: 'var(--primary-blue)', fontFamily: 'monospace' }}>
-                      welcome@123
-                    </span>
-                  </strong>
-                  <div className="text-xs text-muted" style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', marginTop: '0.15rem' }}>
-                    <Info size={12} />
-                    <span>
-                      New RWA member accounts receive this default password securely hashed in the database and can change it after logging in.
-                    </span>
-                  </div>
+              {/* Read-only Default Password field (never retrieves stored password) */}
+              <div className="form-group">
+                <label className="form-label" htmlFor="rwa-member-default-password">
+                  Default Password
+                </label>
+                <input
+                  id="rwa-member-default-password"
+                  type="text"
+                  className="form-input"
+                  value={
+                    editingMemberIndex !== null && memberForm.hasCustomPassword
+                      ? '********'
+                      : 'welcome@123'
+                  }
+                  readOnly
+                  aria-readonly="true"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    color: 'var(--text-secondary)',
+                    fontFamily: 'monospace',
+                    cursor: 'default'
+                  }}
+                />
+                <div className="text-xs text-muted" style={{ marginTop: '0.25rem' }}>
+                  {editingMemberIndex !== null && memberForm.hasCustomPassword
+                    ? 'Password has been updated by the member (masked for security).'
+                    : 'Default Password: welcome@123 — assigned securely hashed for new RWA accounts.'}
                 </div>
               </div>
 
@@ -870,6 +872,7 @@ export default function RWAManagementModal() {
               <table className="data-table" style={{ fontSize: '0.75rem', tableLayout: 'auto' }}>
                 <thead>
                   <tr>
+                    <th style={{ padding: '0.6rem 0.65rem', width: '56px' }}>S.No</th>
                     <th style={{ padding: '0.6rem 0.65rem' }}>Member Name</th>
                     <th style={{ padding: '0.6rem 0.65rem' }}>Role</th>
                     <th style={{ padding: '0.6rem 0.65rem' }}>Email</th>
@@ -885,6 +888,9 @@ export default function RWAManagementModal() {
                       key={member.id || index}
                       style={member.status === 'Inactive' ? { opacity: 0.72 } : undefined}
                     >
+                      <td style={{ padding: '0.6rem 0.65rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                        {index + 1}
+                      </td>
                       <td style={{ padding: '0.6rem 0.65rem', maxWidth: '150px' }}>
                         <div style={{ fontWeight: 600, color: 'var(--dark-navy)' }}>
                           {member.name}

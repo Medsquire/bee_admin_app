@@ -876,7 +876,7 @@ export default function AgencyDetailsModal() {
                               {pa.propertyName} ({pa.propertyCode})
                             </div>
                             <div className="text-xs text-muted">
-                              Type: {pa.assignmentType} • Timeline: {pa.startDate} to {pa.endDate || 'Active'}
+                              Timeline: {pa.startDate} to {pa.endDate || 'Active'}
                             </div>
                           </div>
 

@@ -114,6 +114,15 @@ export default function BlockCard({ block, apartmentId, onSelect }) {
           </span>
         </div>
 
+        {Array.isArray(block.lifts) && block.lifts.length > 0 && (
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <span className="text-muted">Lifts ({block.lifts.length}):</span>
+            <span style={{ fontWeight: 600, color: 'var(--dark-navy)', textAlign: 'right' }}>
+              {block.lifts.map((l) => l.name).filter(Boolean).join(', ')}
+            </span>
+          </div>
+        )}
+
         {/* Action Link & Edit Trigger strictly matching PRD Section 4.F */}
         <div
           style={{

@@ -10,7 +10,13 @@ import {
   PROPERTY_DOCUMENT_CATEGORIES,
   LAND_AREA_UNITS
 } from '../../data/constants';
-import { generateTowerFloors, findDuplicateFlatNumbers } from '../../utils/flatGenerator';
+import {
+  parseStartingFlatPattern,
+  generateTowerFloors,
+  mergeRegeneratedFloorsPreservingExisting,
+  findDuplicateFlatNumbers
+} from '../../utils/flatGenerator';
+import { LiftConfigurator, ParkingManagementSection } from './PropertyStructureExtras';
 import {
   Building2,
   MapPin,
@@ -67,6 +73,8 @@ function createEmptyPropertyForm() {
     hasMultipleApartments: null,
     apartments: [],
     blocks: [],
+    parkingLevels: [],
+    lifts: [],
     documents: [],
     propertyManager: '',
     propertyManagerContact: '',
@@ -149,6 +157,10 @@ function hydrateFormFromProperty(apt) {
     hasMultipleApartments,
     apartments: apartmentsList,
     blocks: blocksList,
+    parkingLevels: Array.isArray(apt.parkingLevels)
+      ? JSON.parse(JSON.stringify(apt.parkingLevels))
+      : [],
+    lifts: Array.isArray(apt.lifts) ? JSON.parse(JSON.stringify(apt.lifts)) : [],
     documents: Array.isArray(apt.documents)
       ? apt.documents.map((d) => ({
           ...d,
@@ -192,6 +204,8 @@ function hasAnyPropertyData(data) {
   if ((data.additionalImages || []).length > 0) return true;
   if ((data.apartments || []).length > 0) return true;
   if ((data.blocks || []).length > 0) return true;
+  if ((data.parkingLevels || []).length > 0) return true;
+  if ((data.lifts || []).length > 0) return true;
   if ((data.documents || []).length > 0) return true;
   return false;
 }
@@ -211,7 +225,9 @@ function TowerCreatorAndList({
     code: '',
     floorsCount: '',
     flatsPerFloor: '',
-    startingFlatNumber: ''
+    startingFlatNumber: '',
+    elevators: '',
+    lifts: []
   });
   const [towerErr, setTowerErr] = useState('');
 
@@ -222,11 +238,16 @@ function TowerCreatorAndList({
     return blocks.filter((b) => !b.apartmentId);
   }, [blocks, apartmentId]);
 
+  const startCodePattern = useMemo(
+    () => parseStartingFlatPattern(draftTower.startingFlatNumber),
+    [draftTower.startingFlatNumber]
+  );
+
   const previewFloors = useMemo(() => {
     const fCount = Number(draftTower.floorsCount);
     const pFloor = Number(draftTower.flatsPerFloor);
     const startCode = draftTower.startingFlatNumber.trim();
-    if (!startCode || !fCount || fCount < 1 || !pFloor || pFloor < 1) {
+    if (!startCode || !startCodePattern.valid || !fCount || fCount < 1 || !pFloor || pFloor < 1) {
       return [];
     }
     return generateTowerFloors({
@@ -235,7 +256,7 @@ function TowerCreatorAndList({
       floorsCount: Math.min(fCount, 4),
       flatsPerFloor: Math.min(pFloor, 8)
     });
-  }, [draftTower.floorsCount, draftTower.flatsPerFloor, draftTower.startingFlatNumber]);
+  }, [draftTower.floorsCount, draftTower.flatsPerFloor, draftTower.startingFlatNumber, startCodePattern.valid]);
 
   const handleCreateTower = () => {
     setTowerErr('');
@@ -256,8 +277,9 @@ function TowerCreatorAndList({
       setTowerErr('Please enter a valid number of flats per floor (at least 1).');
       return;
     }
-    if (!startFlat) {
-      setTowerErr('Please enter a starting flat number (e.g. D101 or A-101).');
+    const pattern = parseStartingFlatPattern(startFlat);
+    if (!pattern.valid) {
+      setTowerErr(pattern.error || 'Please enter a valid starting flat number (e.g. D101 or A101).');
       return;
     }
 
@@ -272,6 +294,11 @@ function TowerCreatorAndList({
       flatsPerFloor
     });
     const totalFlats = generatedFloors.reduce((s, fl) => s + fl.flats.length, 0);
+    const liftsList = draftTower.lifts || [];
+    const totalLiftsNum =
+      draftTower.elevators !== '' && draftTower.elevators !== undefined
+        ? Math.max(0, Number(draftTower.elevators) || 0)
+        : liftsList.length;
 
     onAddBlock({
       id: blockId,
@@ -280,6 +307,8 @@ function TowerCreatorAndList({
       code,
       name,
       wing: '',
+      elevators: Math.max(totalLiftsNum, liftsList.length),
+      lifts: liftsList,
       floorsCount,
       flatsPerFloor,
       startingFlatNumber: startFlat,
@@ -296,7 +325,9 @@ function TowerCreatorAndList({
       code: '',
       floorsCount: '',
       flatsPerFloor: '',
-      startingFlatNumber: ''
+      startingFlatNumber: '',
+      elevators: '',
+      lifts: []
     });
   };
 
@@ -397,6 +428,30 @@ function TowerCreatorAndList({
             </button>
           </div>
         </div>
+
+        {/* Optional Tower Lift Management before adding tower */}
+        <div style={{ marginTop: '0.875rem' }}>
+          <LiftConfigurator
+            title="Tower Lift Management (Optional)"
+            totalLifts={draftTower.elevators}
+            onChangeTotalLifts={(val) => setDraftTower((p) => ({ ...p, elevators: val }))}
+            lifts={draftTower.lifts || []}
+            onChangeLifts={(nextLifts) => setDraftTower((p) => ({ ...p, lifts: nextLifts }))}
+          />
+        </div>
+
+        {draftTower.startingFlatNumber.trim() && !startCodePattern.valid && !towerErr && (
+          <div
+            style={{
+              marginTop: '0.625rem',
+              fontSize: '0.75rem',
+              color: 'var(--warning)',
+              fontWeight: 600
+            }}
+          >
+            {startCodePattern.error}
+          </div>
+        )}
 
         {towerErr && (
           <div
@@ -627,23 +682,36 @@ function TowerCreatorAndList({
                             const fCount = blk.floorsCount || blk.floors?.length || 1;
                             const pFloor =
                               blk.flatsPerFloor || blk.floors?.[0]?.flats?.length || 1;
+                            const pattern = parseStartingFlatPattern(blk.startingFlatNumber || '');
+                            if (!pattern.valid) {
+                              setTowerErr(pattern.error);
+                              return;
+                            }
+                            setTowerErr('');
                             const regenerated = generateTowerFloors({
                               blockId: blk.id,
-                              startingFlatNumber: blk.startingFlatNumber || '101',
+                              startingFlatNumber: blk.startingFlatNumber,
                               floorsCount: fCount,
                               flatsPerFloor: pFloor
                             });
+                            const mergedFloors = mergeRegeneratedFloorsPreservingExisting(
+                              blk.floors || [],
+                              regenerated
+                            );
+                            const nextFlatsCount = mergedFloors.reduce(
+                              (s, fl) => s + (fl.flats?.length || 0),
+                              0
+                            );
+                            const nextOccupied = mergedFloors.reduce(
+                              (s, fl) => s + (fl.occupiedFlats || 0),
+                              0
+                            );
                             onUpdateBlock(blk.id, {
-                              floors: regenerated,
-                              floorsCount: regenerated.length,
-                              flatsCount: regenerated.reduce(
-                                (s, fl) => s + fl.flats.length,
-                                0
-                              ),
-                              vacantFlats: regenerated.reduce(
-                                (s, fl) => s + fl.flats.length,
-                                0
-                              )
+                              floors: mergedFloors,
+                              floorsCount: mergedFloors.length,
+                              flatsCount: nextFlatsCount,
+                              occupiedFlats: nextOccupied,
+                              vacantFlats: nextFlatsCount - nextOccupied
                             });
                           }}
                         >
@@ -652,6 +720,20 @@ function TowerCreatorAndList({
                         </button>
                       </div>
                     </div>
+
+                    {/* Existing Tower Lift Management */}
+                    <LiftConfigurator
+                      title={`Lifts in ${blk.name} (Optional)`}
+                      totalLifts={blk.elevators ?? (blk.lifts?.length || '')}
+                      onChangeTotalLifts={(val) => onUpdateBlock(blk.id, { elevators: val })}
+                      lifts={blk.lifts || []}
+                      onChangeLifts={(nextLifts) =>
+                        onUpdateBlock(blk.id, {
+                          lifts: nextLifts,
+                          elevators: Math.max(Number(blk.elevators) || 0, nextLifts.length)
+                        })
+                      }
+                    />
 
                     {/* Floors & Editable Flats Grid */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
@@ -793,7 +875,7 @@ export default function PropertyFormModal() {
     if (isEditMode && propertyId) {
       const apt = apartments.find((a) => a.id === propertyId);
       if (apt) {
-        const key = `${apt.id}|${apt.apartments?.length || 0}|${apt.blocks?.length || 0}|${apt.additionalImages?.length || 0}|${apt.documents?.length || 0}|${apt.description || ''}|${apt.latitude ?? ''}|${apt.longitude ?? ''}`;
+        const key = `${apt.id}|${apt.apartments?.length || 0}|${apt.blocks?.length || 0}|${apt.parkingLevels?.length || 0}|${apt.lifts?.length || 0}|${apt.additionalImages?.length || 0}|${apt.documents?.length || 0}|${apt.description || ''}|${apt.latitude ?? ''}|${apt.longitude ?? ''}`;
         if (!hasUserEditedRef.current && hydratedKeyRef.current !== key) {
           const hydrated = hydrateFormFromProperty(apt);
           setFormData(hydrated);
@@ -955,6 +1037,10 @@ export default function PropertyFormModal() {
     return Array.from(new Set(combined));
   }, [formData.image, formData.additionalImages]);
 
+  const ACCEPTED_IMAGE_EXTENSIONS = new Set([
+    '.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif', '.bmp', '.gif', '.tiff', '.tif'
+  ]);
+
   const handleMultipleImagesUpload = async (e) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
@@ -965,6 +1051,14 @@ export default function PropertyFormModal() {
     try {
       const uploadedUrls = [];
       for (const file of files) {
+        const nameLower = (file.name || '').toLowerCase();
+        const dotIdx = nameLower.lastIndexOf('.');
+        const ext = dotIdx >= 0 ? nameLower.slice(dotIdx) : '';
+        if (!ACCEPTED_IMAGE_EXTENSIONS.has(ext) && !(file.type || '').startsWith('image/')) {
+          throw new Error(
+            `Unsupported file "${file.name}". Allowed formats: JPG, JPEG, PNG, WEBP, HEIC, HEIF, BMP, GIF, TIFF.`
+          );
+        }
         const res = await adminApi.uploadFile(file);
         if (res?.url) {
           uploadedUrls.push(unresolveFileUrl(res.url));
@@ -1485,8 +1579,8 @@ export default function PropertyFormModal() {
                     <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
                       Section 3: Property Images
                     </h3>
-                    <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', margin: '0.25rem 0 0' }}>
-                      Upload one or more images directly and choose a cover image for this property.
+                      <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', margin: '0.25rem 0 0' }}>
+                      Upload one or more photos (JPG, PNG, WEBP, HEIC/HEIF, BMP, GIF, TIFF). Images are optimized and stored as WEBP automatically.
                     </p>
                   </div>
 
@@ -1498,10 +1592,10 @@ export default function PropertyFormModal() {
                     }}
                   >
                     {isUploadingImages ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
-                    {isUploadingImages ? 'Uploading...' : 'Upload Images'}
+                    {isUploadingImages ? 'Converting & Uploading...' : 'Upload Images'}
                     <input
                       type="file"
-                      accept="image/*"
+                      accept=".jpg,.jpeg,.png,.webp,.heic,.heif,.bmp,.gif,.tiff,.tif,image/*"
                       multiple
                       disabled={isUploadingImages}
                       onChange={handleMultipleImagesUpload}
@@ -1532,7 +1626,7 @@ export default function PropertyFormModal() {
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
+                      gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 190px), 1fr))',
                       gap: '1rem'
                     }}
                   >
@@ -1916,6 +2010,23 @@ export default function PropertyFormModal() {
                     }
                   />
                 )}
+
+                {/* Parking Management (Optional — Ground / Basement Levels & Categories) */}
+                <ParkingManagementSection
+                  parkingLevels={formData.parkingLevels || []}
+                  onChangeParkingLevels={(nextParking) =>
+                    updateForm((prev) => ({ ...prev, parkingLevels: nextParking }))
+                  }
+                />
+
+                {/* Property-Level Lift Configuration (Optional — Useful when property has direct/common lifts) */}
+                <LiftConfigurator
+                  title="Property Common Lifts (Optional)"
+                  lifts={formData.lifts || []}
+                  onChangeLifts={(nextLifts) =>
+                    updateForm((prev) => ({ ...prev, lifts: nextLifts }))
+                  }
+                />
               </div>
             )}
 

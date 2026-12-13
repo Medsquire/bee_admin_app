@@ -19,6 +19,7 @@ export default function Header() {
 
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const notificationRef = useRef(null);
   const searchRef = useRef(null);
@@ -104,22 +105,22 @@ export default function Header() {
   };
 
   return (
-    <header className="header">
+    <header className="header" style={{ flexWrap: 'wrap', height: isMobileSearchOpen ? 'auto' : undefined, minHeight: 'var(--header-height)' }}>
       {/* Left: Mobile Toggle & Page Title */}
-      <div className="header-left">
+      <div className="header-left" style={{ minWidth: 0 }}>
         <button
           type="button"
           className="btn btn-ghost btn-icon-only"
           onClick={() => setIsMobileSidebarOpen(true)}
-          style={{ display: 'none' }}
+          style={{ display: 'none', flexShrink: 0 }}
           id="mobile-nav-toggle"
           aria-label="Toggle navigation menu"
         >
           <Menu size={20} />
         </button>
 
-        <div>
-          <h1 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
+        <div style={{ minWidth: 0 }}>
+          <h1 style={{ fontSize: 'clamp(0.95rem, 2.5vw, 1.25rem)', fontWeight: 700, color: 'var(--dark-navy)', margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {currentMeta.title}
           </h1>
         </div>
@@ -133,13 +134,29 @@ export default function Header() {
         }
         @media (max-width: 640px) {
           .header-search-box {
-            display: none !important;
+            display: ${isMobileSearchOpen ? 'flex' : 'none'} !important;
+            width: 100% !important;
+            order: 3;
+            padding-bottom: 0.625rem;
           }
         }
       `}</style>
 
       {/* Right: Search, Notifications, Admin Profile */}
       <div className="header-right">
+        {/* Mobile Search Toggle */}
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon-only header-mobile-search-btn"
+          onClick={() => {
+            setIsMobileSearchOpen((prev) => !prev);
+            setIsSearchFocused(true);
+          }}
+          aria-label="Toggle search"
+        >
+          {isMobileSearchOpen ? <X size={18} /> : <Search size={18} />}
+        </button>
+
         {/* Global Search Input */}
         <div className="search-wrapper header-search-box" ref={searchRef} style={{ width: '280px' }}>
           <Search size={16} className="search-icon" />
@@ -166,11 +183,13 @@ export default function Header() {
           {/* Search Dropdown Modal */}
           {isSearchFocused && searchResults && (
             <div
+              className="header-dropdown-menu"
               style={{
                 position: 'absolute',
                 top: '44px',
                 right: 0,
                 width: '360px',
+                maxWidth: 'calc(100vw - 1.5rem)',
                 backgroundColor: 'var(--bg-card)',
                 borderRadius: 'var(--radius-md)',
                 boxShadow: 'var(--shadow-xl)',
@@ -307,11 +326,13 @@ export default function Header() {
 
           {isNotificationOpen && (
             <div
+              className="header-dropdown-menu"
               style={{
                 position: 'absolute',
                 top: '46px',
                 right: 0,
                 width: '320px',
+                maxWidth: 'calc(100vw - 1.5rem)',
                 backgroundColor: 'var(--bg-card)',
                 borderRadius: 'var(--radius-lg)',
                 boxShadow: 'var(--shadow-xl)',
@@ -369,6 +390,7 @@ export default function Header() {
         <div ref={profileRef} style={{ position: 'relative' }}>
           <button
             type="button"
+            className="header-profile-pill"
             onClick={() => setIsProfileOpen((prev) => !prev)}
             aria-expanded={isProfileOpen}
             aria-haspopup="true"
@@ -415,7 +437,7 @@ export default function Header() {
             >
               {currentUser?.initials || 'SJ'}
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', textAlign: 'left' }}>
+            <div className="header-profile-text" style={{ display: 'flex', flexDirection: 'column', textAlign: 'left' }}>
               <span style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--dark-navy)', lineHeight: 1.2 }}>
                 {currentUser?.name || 'Sarah Jenkins'}
               </span>
@@ -425,6 +447,7 @@ export default function Header() {
             </div>
             <ChevronDown
               size={14}
+              className="header-profile-chevron"
               style={{
                 color: 'var(--text-muted)',
                 transform: isProfileOpen ? 'rotate(180deg)' : 'none',

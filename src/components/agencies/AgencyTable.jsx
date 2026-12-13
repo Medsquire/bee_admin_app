@@ -54,7 +54,7 @@ export default function AgencyTable({ agencies, onSelectAgency }) {
             );
 
             const approvedAssignments = (agency.propertyAssignments || []).filter(
-              (pa) => pa.status === 'Approved' || pa.status === 'Approved with Restrictions'
+              (pa) => pa.status === 'Approved' || pa.status === 'Approved with Restrictions' || pa.status === 'Active'
             );
 
             return (

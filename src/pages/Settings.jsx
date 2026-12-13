@@ -68,10 +68,10 @@ export default function Settings() {
     deleteRwaRole,
     appPreferences,
     updateAppPreferences,
+    settingsActiveTab: activeTab,
+    setSettingsActiveTab: setActiveTab,
     addToast
   } = useApp();
-
-  const [activeTab, setActiveTab] = useState('categories'); // 'categories' | 'properties' | 'agencies' | 'account' | 'preferences'
 
   // ==========================================
   // TAB 1: SERVICE CATEGORIES STATE

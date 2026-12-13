@@ -30,7 +30,7 @@ export default function AgencyCard({ agency, onSelect }) {
   );
 
   const assignedPropertiesCount = (agency.propertyAssignments || []).filter(
-    (pa) => pa.status === 'Approved' || pa.status === 'Approved with Restrictions'
+    (pa) => pa.status === 'Approved' || pa.status === 'Approved with Restrictions' || pa.status === 'Active'
   ).length;
 
   return (

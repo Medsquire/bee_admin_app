@@ -1,8 +1,18 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Modal from '../common/Modal';
 import StatusBadge from '../common/StatusBadge';
 import { useApp } from '../../context/AppContext';
 import { User, Plus, Edit2 } from 'lucide-react';
+
+function createEmptyResidentForm() {
+  return {
+    status: 'Occupied',
+    residentType: '',
+    residentName: '',
+    phone: '',
+    email: ''
+  };
+}
 
 export default function FlatDetailModal() {
   const {
@@ -14,36 +24,49 @@ export default function FlatDetailModal() {
     setNewMaintenanceModalApartmentId
   } = useApp();
 
-  const [isEditing, setIsEditing] = useState(false);
-  const [formData, setFormData] = useState({
-    status: 'Vacant',
-    residentType: 'Owner',
-    residentName: '',
-    phone: '',
-    email: ''
-  });
+  const [formMode, setFormMode] = useState(null); // null | 'add' | 'edit'
+  const [formData, setFormData] = useState(createEmptyResidentForm);
+  const [formError, setFormError] = useState('');
   const [prevFlatKey, setPrevFlatKey] = useState(null);
 
   const flatKey = flatDetailModalData
     ? `${flatDetailModalData.apartment.id}-${flatDetailModalData.block.id}-${flatDetailModalData.flat.number}`
     : null;
 
+  useEffect(() => {
+    if (!flatDetailModalData) {
+      setPrevFlatKey(null);
+      setFormMode(null);
+      setFormData(createEmptyResidentForm());
+      setFormError('');
+    }
+  }, [flatDetailModalData]);
+
   if (flatKey && flatKey !== prevFlatKey) {
     setPrevFlatKey(flatKey);
     const f = flatDetailModalData.flat;
-    setFormData({
-      status: f.status || 'Vacant',
-      residentType: f.residentType || 'Owner',
-      residentName: f.residentName || '',
-      phone: f.phone || '',
-      email: f.email || ''
-    });
-    setIsEditing(false);
+    const hasRes = f.status === 'Occupied' && Boolean((f.residentName || '').trim());
+    setFormData(
+      hasRes
+        ? {
+            status: 'Occupied',
+            residentType: f.residentType || 'Owner',
+            residentName: f.residentName || '',
+            phone: f.phone || '',
+            email: f.email || ''
+          }
+        : createEmptyResidentForm()
+    );
+    setFormMode(null);
+    setFormError('');
   }
 
   if (!flatDetailModalData) return null;
 
   const { apartment, block, floor, flat } = flatDetailModalData;
+  const hasExistingResident =
+    flat.status === 'Occupied' && Boolean((flat.residentName || '').trim());
+  const isFormOpen = formMode !== null;
 
   // Find relevant maintenance requests for this specific flat
   const flatRequests = maintenanceRequests.filter(
@@ -53,14 +76,45 @@ export default function FlatDetailModal() {
       String(req.flatNumber) === String(flat.number)
   );
 
+  const handleOpenAddResident = () => {
+    setFormError('');
+    setFormData(createEmptyResidentForm());
+    setFormMode('add');
+  };
+
+  const handleOpenEditResident = () => {
+    setFormError('');
+    setFormData({
+      status: flat.status || 'Occupied',
+      residentType: flat.residentType || '',
+      residentName: flat.residentName || '',
+      phone: flat.phone || '',
+      email: flat.email || ''
+    });
+    setFormMode('edit');
+  };
+
   const handleSave = (e) => {
     e.preventDefault();
+    setFormError('');
+
+    if (formData.status === 'Occupied') {
+      if (!formData.residentType) {
+        setFormError('Please select a Resident Type.');
+        return;
+      }
+      if (!formData.residentName.trim()) {
+        setFormError('Resident Full Name is required.');
+        return;
+      }
+    }
+
     const updated = {
       status: formData.status,
       residentType: formData.status === 'Occupied' ? formData.residentType : null,
-      residentName: formData.status === 'Occupied' ? formData.residentName : null,
-      phone: formData.status === 'Occupied' ? formData.phone : null,
-      email: formData.status === 'Occupied' ? formData.email : null
+      residentName: formData.status === 'Occupied' ? formData.residentName.trim() : null,
+      phone: formData.status === 'Occupied' ? formData.phone.trim() : null,
+      email: formData.status === 'Occupied' ? formData.email.trim() : null
     };
 
     updateFlatResident(apartment.id, block.id, floor.id, flat.number, updated);
@@ -68,7 +122,7 @@ export default function FlatDetailModal() {
       ...prev,
       flat: { ...prev.flat, ...updated }
     }));
-    setIsEditing(false);
+    setFormMode(null);
   };
 
   return (
@@ -117,22 +171,33 @@ export default function FlatDetailModal() {
         <div style={{ marginBottom: '1.5rem' }}>
           <div className="flex-between" style={{ marginBottom: '0.75rem' }}>
             <h3 style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
-              Occupancy & Resident
+              Occupancy &amp; Resident
             </h3>
-            {!isEditing && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setIsEditing(true)}
-              >
-                <Edit2 size={13} />
-                Edit Resident
-              </button>
+            {!isFormOpen && (
+              hasExistingResident ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleOpenEditResident}
+                >
+                  <Edit2 size={13} />
+                  Edit Resident
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleOpenAddResident}
+                >
+                  <Plus size={13} />
+                  Add Resident
+                </button>
+              )
             )}
           </div>
 
-          {!isEditing ? (
-            flat.status === 'Occupied' ? (
+          {!isFormOpen ? (
+            hasExistingResident ? (
               <div
                 style={{
                   padding: '1rem',
@@ -173,7 +238,7 @@ export default function FlatDetailModal() {
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: '1fr 1fr',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))',
                     gap: '0.75rem',
                     paddingTop: '0.75rem',
                     borderTop: '1px solid var(--border-light)',
@@ -206,7 +271,7 @@ export default function FlatDetailModal() {
               >
                 <div style={{ fontWeight: 600, color: 'var(--dark-navy)' }}>This unit is currently Vacant</div>
                 <div className="text-xs text-muted" style={{ marginTop: '0.25rem' }}>
-                  No resident alloted. Click "Edit Resident" to assign an owner or tenant.
+                  No resident allotted. Click &ldquo;Add Resident&rdquo; to assign an owner or tenant.
                 </div>
               </div>
             )
@@ -223,26 +288,50 @@ export default function FlatDetailModal() {
                 gap: '0.875rem'
               }}
             >
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                <div>
-                  <label className="form-label">Occupancy Status</label>
-                  <select
-                    className="form-select"
-                    value={formData.status}
-                    onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                  >
-                    <option value="Occupied">Occupied</option>
-                    <option value="Vacant">Vacant</option>
-                  </select>
+              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--primary-blue)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                {formMode === 'edit' ? 'Edit Existing Resident' : 'Add New Resident'}
+              </div>
+
+              {formError && (
+                <div
+                  style={{
+                    padding: '0.5rem 0.75rem',
+                    backgroundColor: 'var(--error-bg)',
+                    border: '1px solid var(--error-border)',
+                    borderRadius: 'var(--radius-sm)',
+                    color: 'var(--error)',
+                    fontSize: '0.75rem',
+                    fontWeight: 600
+                  }}
+                >
+                  {formError}
                 </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: '0.75rem' }}>
+                {formMode === 'edit' && (
+                  <div>
+                    <label className="form-label">Occupancy Status</label>
+                    <select
+                      className="form-select"
+                      value={formData.status}
+                      onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+                    >
+                      <option value="Occupied">Occupied</option>
+                      <option value="Vacant">Vacant</option>
+                    </select>
+                  </div>
+                )}
                 {formData.status === 'Occupied' && (
                   <div>
-                    <label className="form-label">Resident Type</label>
+                    <label className="form-label">Resident Type <span style={{ color: 'var(--error)' }}>*</span></label>
                     <select
                       className="form-select"
                       value={formData.residentType}
                       onChange={(e) => setFormData({ ...formData, residentType: e.target.value })}
+                      required
                     >
+                      <option value="">Select Resident Type</option>
                       <option value="Owner">Owner</option>
                       <option value="Tenant">Tenant</option>
                     </select>
@@ -253,24 +342,24 @@ export default function FlatDetailModal() {
               {formData.status === 'Occupied' && (
                 <>
                   <div>
-                    <label className="form-label">Resident Full Name</label>
+                    <label className="form-label">Resident Full Name <span style={{ color: 'var(--error)' }}>*</span></label>
                     <input
                       type="text"
                       className="form-input"
-                      placeholder="e.g. John & Sarah Doe"
+                      placeholder="Enter resident full name"
                       value={formData.residentName}
                       onChange={(e) => setFormData({ ...formData, residentName: e.target.value })}
                       required
                     />
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: '0.75rem' }}>
                     <div>
                       <label className="form-label">Contact Phone</label>
                       <input
                         type="text"
                         className="form-input"
-                        placeholder="+91 9876543210"
+                        placeholder="Enter contact phone"
                         value={formData.phone}
                         onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                       />
@@ -280,7 +369,7 @@ export default function FlatDetailModal() {
                       <input
                         type="email"
                         className="form-input"
-                        placeholder="resident@example.com"
+                        placeholder="Enter email address"
                         value={formData.email}
                         onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                       />
@@ -292,13 +381,16 @@ export default function FlatDetailModal() {
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setIsEditing(false)}
+                  className="btn btn-cancel btn-sm"
+                  onClick={() => {
+                    setFormMode(null);
+                    setFormError('');
+                  }}
                 >
                   Cancel
                 </button>
                 <button type="submit" className="btn btn-primary btn-sm">
-                  Save Changes
+                  {formMode === 'edit' ? 'Save Changes' : 'Add Resident'}
                 </button>
               </div>
             </form>
