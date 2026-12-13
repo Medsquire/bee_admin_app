@@ -69,6 +69,7 @@ function normalizeFlat(flat) {
     ...flat,
     number: String(flat.number ?? flat.flatNumber ?? ''),
     status: flat.status || 'Vacant',
+    isHidden: Boolean(flat.isHidden),
     residentType: flat.residentType || null,
     residentName: flat.residentName || null,
     phone: flat.phone || null,
@@ -230,6 +231,9 @@ function normalizeProperty(apt, existingApt = null) {
       ? apt.parkingLevels
       : existingApt?.parkingLevels || [],
     lifts: Array.isArray(apt.lifts) ? apt.lifts : existingApt?.lifts || [],
+    commonAreas: Array.isArray(apt.commonAreas)
+      ? apt.commonAreas
+      : existingApt?.commonAreas || [],
     rwa,
     totalBlocks: blocks.length || Number(apt.totalBlocks) || 0,
     totalFloors: Math.max(totalFloors, Number(apt.totalFloors) || 0),
@@ -425,6 +429,7 @@ export function AppProvider({ children }) {
   const [agencies, setAgencies] = useState([]);
   const [maintenanceRequests, setMaintenanceRequests] = useState([]);
   const [activities, setActivities] = useState([]);
+  const [notifications, setNotifications] = useState([]);
   const [securityDeployments, setSecurityDeployments] = useState([]);
   const [dashboardMetrics, setDashboardMetrics] = useState(null);
   const [dashboardCharts, setDashboardCharts] = useState(null);
@@ -688,11 +693,12 @@ export function AppProvider({ children }) {
 
   const refreshDashboardAndActivities = useCallback(async () => {
     try {
-      const [metricsRes, chartsRes, approvalsRes, activitiesRes] = await Promise.allSettled([
+      const [metricsRes, chartsRes, approvalsRes, activitiesRes, notificationsRes] = await Promise.allSettled([
         adminApi.getDashboardMetrics(),
         adminApi.getDashboardCharts(),
         adminApi.getPendingApprovals(),
-        adminApi.getActivities({ limit: 50 })
+        adminApi.getActivities({ limit: 50 }),
+        adminApi.getNotifications({ limit: 50 })
       ]);
       if (metricsRes.status === 'fulfilled' && metricsRes.value) {
         setDashboardMetrics(metricsRes.value);
@@ -705,6 +711,9 @@ export function AppProvider({ children }) {
       }
       if (activitiesRes.status === 'fulfilled' && Array.isArray(activitiesRes.value)) {
         setActivities(activitiesRes.value);
+      }
+      if (notificationsRes.status === 'fulfilled' && Array.isArray(notificationsRes.value)) {
+        setNotifications(notificationsRes.value);
       }
     } catch {
       // background refresh best-effort
@@ -837,7 +846,8 @@ export function AppProvider({ children }) {
         prefsRes,
         metricsRes,
         chartsRes,
-        approvalsRes
+        approvalsRes,
+        notificationsRes
       ] = await Promise.allSettled([
         adminApi.getProperties(),
         adminApi.getAgencies(),
@@ -849,7 +859,8 @@ export function AppProvider({ children }) {
         adminApi.getPreferences(),
         adminApi.getDashboardMetrics(),
         adminApi.getDashboardCharts(),
-        adminApi.getPendingApprovals()
+        adminApi.getPendingApprovals(),
+        adminApi.getNotifications({ limit: 50 })
       ]);
 
       // 1. Properties + full hierarchy hydration via /api/Property/{id}
@@ -938,6 +949,9 @@ export function AppProvider({ children }) {
       }
       if (approvalsRes.status === 'fulfilled' && approvalsRes.value) {
         setPendingApprovals(approvalsRes.value);
+      }
+      if (notificationsRes?.status === 'fulfilled' && Array.isArray(notificationsRes.value)) {
+        setNotifications(notificationsRes.value);
       }
     } catch (err) {
       addToast(err.message || 'Failed to load workspace data from server.', 'error');
@@ -1115,6 +1129,7 @@ export function AppProvider({ children }) {
     setAgencies([]);
     setMaintenanceRequests([]);
     setActivities([]);
+    setNotifications([]);
     setSecurityDeployments([]);
     setDashboardMetrics(null);
     setDashboardCharts(null);
@@ -1774,6 +1789,7 @@ export function AppProvider({ children }) {
             ...f,
             number: String(f.number),
             status: f.status || 'Vacant',
+            isHidden: Boolean(f.isHidden),
             activeMaintenance: Number(f.activeMaintenance) || 0
           }))
         }))
@@ -1783,6 +1799,8 @@ export function AppProvider({ children }) {
     const parkingLevels = Array.isArray(data.parkingLevels)
       ? data.parkingLevels.map((pl, idx) => ({
           id: pl.id || '',
+          apartmentId: pl.apartmentId || null,
+          apartmentCode: pl.apartmentCode || null,
           blockId: pl.blockId || null,
           name: (pl.name || '').trim() || `Parking Level ${idx + 1}`,
           levelCode: (pl.levelCode || '').trim(),
@@ -1795,7 +1813,13 @@ export function AppProvider({ children }) {
                 id: s.id || '',
                 category: s.category || 'Four-Wheeler Parking',
                 slotNumber: (s.slotNumber || '').trim() || `S-${sIdx + 1}`,
-                status: s.status || 'Available'
+                status: s.status || 'Available',
+                assignmentScope: s.assignmentScope || 'Unassigned',
+                apartmentId: s.apartmentId || null,
+                apartmentName: s.apartmentName || null,
+                flatId: s.flatId || null,
+                flatNumber: s.flatNumber || null,
+                assignedTo: s.assignedTo || null
               }))
             : []
         }))
@@ -1808,6 +1832,17 @@ export function AppProvider({ children }) {
           liftType: l.liftType || 'Passenger Lift',
           description: (l.description || '').trim(),
           status: l.status || 'Operational'
+        }))
+      : [];
+
+    const commonAreas = Array.isArray(data.commonAreas)
+      ? data.commonAreas.map((ca, caIdx) => ({
+          id: ca.id || '',
+          name: (ca.name || '').trim() || `Common Area ${caIdx + 1}`,
+          category: ca.category || 'Other Common Areas',
+          location: (ca.location || '').trim(),
+          details: (ca.details || '').trim(),
+          status: ca.status || 'Operational'
         }))
       : [];
 
@@ -1864,7 +1899,8 @@ export function AppProvider({ children }) {
       blocks,
       documents,
       parkingLevels,
-      lifts: propertyLifts
+      lifts: propertyLifts,
+      commonAreas
     };
   };
 
@@ -2748,10 +2784,12 @@ export function AppProvider({ children }) {
             }))
         : [];
 
+      const isDraftSave =
+        String(newRequestData.status || '').trim().toLowerCase() === 'draft';
       const created = await adminApi.createMaintenanceTicket({
-        title: newRequestData.title,
+        title: newRequestData.title || '',
         description: newRequestData.description || '',
-        category: newRequestData.category,
+        category: newRequestData.category || '',
         apartmentId: newRequestData.apartmentId,
         apartmentName: newRequestData.apartmentName || '',
         blockId: newRequestData.blockId || null,
@@ -2762,6 +2800,7 @@ export function AppProvider({ children }) {
           newRequestData.locationDescription ||
           [newRequestData.blockName, newRequestData.floorName].filter(Boolean).join(', '),
         priority: newRequestData.priority || 'Normal',
+        status: isDraftSave ? 'Draft' : 'Reported',
         reportedDate: newRequestData.reportedDate || new Date().toISOString().split('T')[0],
         reportedBy: newRequestData.reportedBy || currentUser?.name || 'Admin Portal',
         attachments: payloadAttachments
@@ -2794,7 +2833,11 @@ export function AppProvider({ children }) {
         await hydratePropertyDetail(newRequestData.apartmentId);
       }
       await refreshDashboardAndActivities();
-      addToast('Maintenance issue reported successfully.');
+      addToast(
+        isDraftSave
+          ? 'Maintenance issue saved as draft.'
+          : 'Maintenance issue reported successfully.'
+      );
       return { success: true, data: normalized };
     } catch (err) {
       const errorMessage = err?.message || 'Failed to create maintenance ticket.';
@@ -2805,18 +2848,68 @@ export function AppProvider({ children }) {
 
   const updateMaintenanceRequest = async (maintenanceId, updatedData) => {
     try {
-      const updated = await adminApi.updateMaintenanceTicket(maintenanceId, updatedData);
+      const payloadAttachments = Array.isArray(updatedData.attachments)
+        ? updatedData.attachments
+            .filter((att) => att && (att.rawUrl || att.url))
+            .map((att, idx) => ({
+              id: att.id || `att-${idx + 1}`,
+              url: unresolveFileUrl(att.rawUrl || att.url),
+              fileName: att.fileName || 'attachment',
+              fileType: att.fileType || '',
+              fileSizeFormatted: att.fileSizeFormatted || ''
+            }))
+        : undefined;
+
+      const isDraftSave =
+        String(updatedData.status || '').trim().toLowerCase() === 'draft';
+      const updated = await adminApi.updateMaintenanceTicket(maintenanceId, {
+        ...updatedData,
+        ...(payloadAttachments !== undefined ? { attachments: payloadAttachments } : {})
+      });
       if (updated) {
         setMaintenanceRequests((prev) =>
           prev.map((m) => (m.id === maintenanceId ? normalizeMaintenance(updated, m) : m))
         );
       }
+      if (updatedData.apartmentId) {
+        await hydratePropertyDetail(updatedData.apartmentId);
+      }
       await refreshDashboardAndActivities();
-      addToast('Maintenance ticket updated.');
-      return true;
+      addToast(
+        isDraftSave
+          ? 'Maintenance issue draft updated.'
+          : 'Maintenance issue updated.'
+      );
+      return { success: true, data: updated };
     } catch (err) {
-      addToast(err.message || 'Failed to update maintenance ticket.', 'error');
-      return false;
+      const errorMessage = err?.message || 'Failed to update maintenance ticket.';
+      addToast(errorMessage, 'error');
+      return { success: false, error: errorMessage };
+    }
+  };
+
+  const sendNotification = async ({ title, message, targetPortal = 'All', propertyId = null }) => {
+    try {
+      const created = await adminApi.addNotification({
+        title: (title || '').trim(),
+        message: (message || '').trim(),
+        targetPortal,
+        propertyId,
+        notificationType: 'info',
+        relatedType: 'admin_broadcast'
+      });
+      const listRes = await adminApi.getNotifications({ limit: 50 }).catch(() => null);
+      if (Array.isArray(listRes)) {
+        setNotifications(listRes);
+      } else if (created) {
+        setNotifications((prev) => [created, ...prev]);
+      }
+      addToast('Notification sent successfully.');
+      return { success: true, data: created };
+    } catch (err) {
+      const errorMessage = err?.message || 'Failed to send notification.';
+      addToast(errorMessage, 'error');
+      return { success: false, error: errorMessage };
     }
   };
 
@@ -3005,6 +3098,8 @@ export function AppProvider({ children }) {
     agencies,
     maintenanceRequests,
     activities,
+    notifications,
+    sendNotification,
     securityDeployments,
     metrics,
     dashboardMetrics,

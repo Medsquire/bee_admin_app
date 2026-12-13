@@ -1,12 +1,10 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import Modal from '../common/Modal';
+import DraftConfirmDialog from '../common/DraftConfirmDialog';
+import ImageUploadDropzone from '../common/ImageUploadDropzone';
 import { useApp } from '../../context/AppContext';
 import { SERVICE_CATEGORIES } from '../../data/constants';
-import adminApi from '../../services/adminApi';
-import { Upload, X, FileText, Building2, PlusCircle, AlertCircle } from 'lucide-react';
-
-const ALLOWED_EXTENSIONS = /\.(jpg|jpeg|png|gif|webp|pdf)$/i;
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+import { Building2, AlertCircle } from 'lucide-react';
 
 function getTodayDateString() {
   const now = new Date();
@@ -14,12 +12,6 @@ function getTodayDateString() {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
-}
-
-function formatFileSize(bytes) {
-  if (!bytes) return '';
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
 export default function NewMaintenanceModal() {
@@ -30,11 +22,9 @@ export default function NewMaintenanceModal() {
     apartments,
     serviceCategories,
     createMaintenanceRequest,
+    updateMaintenanceRequest,
     currentUser
   } = useApp();
-
-  const fileInputRef = useRef(null);
-  const activePreviewsRef = useRef([]);
 
   const [formData, setFormData] = useState({
     title: '',
@@ -43,7 +33,6 @@ export default function NewMaintenanceModal() {
     apartmentId: '',
     blockId: '',
     floorId: '',
-    locationDescription: '',
     reportedDate: getTodayDateString(),
     description: '',
     reportedBy: 'Admin Portal'
@@ -52,6 +41,12 @@ export default function NewMaintenanceModal() {
   const [attachments, setAttachments] = useState([]);
   const [errors, setErrors] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUploadingPhotos, setIsUploadingPhotos] = useState(false);
+  const [showDraftConfirm, setShowDraftConfirm] = useState(false);
+  const [editingDraftId, setEditingDraftId] = useState(null);
+
+  const initialSnapshotRef = useRef('');
+  const hasUserEditedRef = useRef(false);
 
   const categories = useMemo(() => {
     const activeNames = (serviceCategories || [])
@@ -77,65 +72,70 @@ export default function NewMaintenanceModal() {
     [currentBlock, formData.floorId]
   );
 
-  const revokePreviews = (items) => {
-    (items || []).forEach((item) => {
-      if (item?.previewUrl) {
-        URL.revokeObjectURL(item.previewUrl);
-      }
-    });
-  };
-
   useEffect(() => {
-    activePreviewsRef.current = attachments;
-  }, [attachments]);
+    if (!newMaintenanceModalApartmentId) {
+      hasUserEditedRef.current = false;
+      setShowDraftConfirm(false);
+      setEditingDraftId(null);
+      return;
+    }
 
-  useEffect(() => {
-    return () => {
-      revokePreviews(activePreviewsRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!newMaintenanceModalApartmentId) return;
-
+    const draft = newMaintenanceModalContext?.draftTicket || null;
     const targetApt = (apartments || []).find(
-      (a) => String(a.id) === String(newMaintenanceModalApartmentId)
+      (a) => String(a.id) === String(draft?.apartmentId || newMaintenanceModalApartmentId)
     );
-    const contextBlockId = newMaintenanceModalContext?.blockId
-      ? String(newMaintenanceModalContext.blockId)
-      : '';
-    const validBlock = targetApt?.blocks?.find((b) => String(b.id) === contextBlockId);
+    const contextBlockId = draft?.blockId || newMaintenanceModalContext?.blockId || '';
+    const validBlock = targetApt?.blocks?.find((b) => String(b.id) === String(contextBlockId));
     const contextFloorId =
-      validBlock && newMaintenanceModalContext?.floorId
-        ? String(newMaintenanceModalContext.floorId)
+      validBlock && (draft?.floorId || newMaintenanceModalContext?.floorId)
+        ? String(draft?.floorId || newMaintenanceModalContext?.floorId)
         : '';
     const validFloor = validBlock?.floors?.find((f) => String(f.id) === contextFloorId);
 
-    revokePreviews(activePreviewsRef.current);
-    setAttachments([]);
-    setErrors({});
-    setIsSubmitting(false);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
+    const rawPriority = String(draft?.priority || 'Normal').trim();
+    const mappedPriority =
+      rawPriority.toLowerCase() === 'urgent' || rawPriority.toLowerCase() === 'high'
+        ? 'Urgent'
+        : 'Normal';
 
-    setFormData({
-      title: '',
-      category: '',
-      priority: 'Normal',
-      apartmentId: String(newMaintenanceModalApartmentId),
+    const initialForm = {
+      title: draft?.title || '',
+      category: draft?.category || '',
+      priority: mappedPriority,
+      apartmentId: String(draft?.apartmentId || newMaintenanceModalApartmentId),
       blockId: validBlock ? String(validBlock.id) : '',
       floorId: validFloor ? String(validFloor.id) : '',
-      locationDescription: '',
-      reportedDate: getTodayDateString(),
-      description: '',
-      reportedBy: currentUser?.name || 'Admin Portal'
-    });
+      reportedDate: draft?.reportedDate || getTodayDateString(),
+      description: draft?.description || '',
+      reportedBy: draft?.reportedBy || currentUser?.name || 'Admin Portal'
+    };
+
+    const initialAttachments = Array.isArray(draft?.attachments)
+      ? draft.attachments
+          .filter((att) => att && (att.rawUrl || att.url))
+          .map((att, idx) => ({
+            id: att.id || `att-${idx + 1}`,
+            url: att.rawUrl || att.url,
+            fileName: att.fileName || `Photo ${idx + 1}`,
+            fileType: att.fileType || 'image/webp',
+            fileSizeFormatted: att.fileSizeFormatted || ''
+          }))
+      : [];
+
+    setFormData(initialForm);
+    setAttachments(initialAttachments);
+    setEditingDraftId(draft?.id || null);
+    setErrors({});
+    setIsSubmitting(false);
+    setShowDraftConfirm(false);
+    hasUserEditedRef.current = false;
+    initialSnapshotRef.current = JSON.stringify({ form: initialForm, attachments: initialAttachments });
   }, [newMaintenanceModalApartmentId, newMaintenanceModalContext, apartments, currentUser]);
 
   if (!newMaintenanceModalApartmentId) return null;
 
   const updateField = (field, value) => {
+    hasUserEditedRef.current = true;
     setFormData((prev) => ({ ...prev, [field]: value }));
     if (errors[field] || errors.submit) {
       setErrors((prev) => {
@@ -147,71 +147,28 @@ export default function NewMaintenanceModal() {
     }
   };
 
-  const handleFileSelect = (e) => {
-    const selectedFiles = Array.from(e.target.files || []);
-    if (selectedFiles.length === 0) return;
-
-    const validEntries = [];
-    const invalidMessages = [];
-
-    selectedFiles.forEach((file, idx) => {
-      if (!ALLOWED_EXTENSIONS.test(file.name)) {
-        invalidMessages.push(`"${file.name}" is not a supported image or PDF file.`);
-        return;
-      }
-      if (file.size > MAX_FILE_SIZE_BYTES) {
-        invalidMessages.push(`"${file.name}" exceeds the 10 MB limit.`);
-        return;
-      }
-      const isImage = file.type?.startsWith('image/') || /\.(jpg|jpeg|png|gif|webp)$/i.test(file.name);
-      validEntries.push({
-        id: `local-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-        file,
-        fileName: file.name,
-        fileType: file.type || (isImage ? 'image/jpeg' : 'application/pdf'),
-        fileSizeFormatted: formatFileSize(file.size),
-        isImage,
-        previewUrl: isImage ? URL.createObjectURL(file) : ''
-      });
+  const handleAddPhotos = (uploadedItems) => {
+    hasUserEditedRef.current = true;
+    setAttachments((prev) => [...prev, ...uploadedItems]);
+    setErrors((prev) => {
+      if (!prev.attachments) return prev;
+      const next = { ...prev };
+      delete next.attachments;
+      return next;
     });
-
-    if (validEntries.length > 0) {
-      setAttachments((prev) => [...prev, ...validEntries]);
-    }
-    if (invalidMessages.length > 0) {
-      setErrors((prev) => ({ ...prev, attachments: invalidMessages.join(' ') }));
-    } else if (errors.attachments) {
-      setErrors((prev) => {
-        const next = { ...prev };
-        delete next.attachments;
-        return next;
-      });
-    }
-
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
   };
 
-  const handleRemoveAttachment = (attachmentId) => {
-    setAttachments((prev) => {
-      const target = prev.find((item) => item.id === attachmentId);
-      if (target?.previewUrl) {
-        URL.revokeObjectURL(target.previewUrl);
-      }
-      return prev.filter((item) => item.id !== attachmentId);
-    });
+  const handleRemovePhoto = (_item, idx) => {
+    hasUserEditedRef.current = true;
+    setAttachments((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const validate = () => {
     const errs = {};
-    if (!formData.title.trim()) errs.title = 'Complaint / Issue Title is required';
+    if (!formData.title.trim()) errs.title = 'Issue Title is required';
     if (!formData.category) errs.category = 'Maintenance category is required';
     if (!formData.priority) errs.priority = 'Priority is required';
     if (!formData.apartmentId) errs.apartmentId = 'Apartment Community is required';
-    if (!formData.locationDescription.trim()) {
-      errs.locationDescription = 'Specific location / affected area is required';
-    }
     if (!formData.reportedDate) errs.reportedDate = 'Reported date is required';
     const desc = formData.description.trim();
     if (!desc || desc.length < 15) {
@@ -220,12 +177,95 @@ export default function NewMaintenanceModal() {
     return errs;
   };
 
-  const handleClose = () => {
-    if (isSubmitting) return;
-    revokePreviews(attachments);
+  const closeImmediately = () => {
+    setShowDraftConfirm(false);
     setAttachments([]);
     setErrors({});
+    setEditingDraftId(null);
     setNewMaintenanceModalApartmentId(null);
+  };
+
+  const hasEnteredData = () => {
+    if (!hasUserEditedRef.current) return false;
+    if (editingDraftId) {
+      return (
+        JSON.stringify({ form: formData, attachments }) !== initialSnapshotRef.current
+      );
+    }
+    return (
+      Boolean(formData.title.trim()) ||
+      Boolean(formData.category) ||
+      Boolean(formData.description.trim()) ||
+      attachments.length > 0 ||
+      JSON.stringify({ form: formData, attachments }) !== initialSnapshotRef.current
+    );
+  };
+
+  const handleRequestClose = () => {
+    if (isSubmitting || isUploadingPhotos || showDraftConfirm) return;
+    if (!hasEnteredData()) {
+      closeImmediately();
+      return;
+    }
+    setShowDraftConfirm(true);
+  };
+
+  const buildIssuePayload = (statusValue) => {
+    const resolvedBlockName = currentBlock ? currentBlock.name : null;
+    const resolvedFloorName = currentFloor ? currentFloor.name : null;
+    const derivedLocation = [
+      currentApartment?.name,
+      resolvedBlockName || 'Common Area',
+      resolvedFloorName
+    ]
+      .filter(Boolean)
+      .join(' • ');
+
+    return {
+      title: formData.title.trim(),
+      category: formData.category,
+      priority: formData.priority || 'Normal',
+      status: statusValue,
+      apartmentId: formData.apartmentId,
+      apartmentName: currentApartment?.name || 'Property Community',
+      blockId: formData.blockId || null,
+      blockName: resolvedBlockName,
+      floorId: formData.floorId || null,
+      floorName: resolvedFloorName,
+      flatNumber: null,
+      scope: formData.floorId ? 'Floor' : formData.blockId ? 'Block' : 'Common Area',
+      locationDescription: derivedLocation,
+      reportedDate: formData.reportedDate || getTodayDateString(),
+      description: formData.description.trim(),
+      reportedBy: formData.reportedBy.trim() || currentUser?.name || 'Admin Portal',
+      attachments
+    };
+  };
+
+  const handleSaveDraft = async () => {
+    setIsSubmitting(true);
+    setErrors({});
+    try {
+      const payload = buildIssuePayload('Draft');
+      const res = editingDraftId
+        ? await updateMaintenanceRequest(editingDraftId, payload)
+        : await createMaintenanceRequest(payload);
+      if (res?.success) {
+        closeImmediately();
+      } else {
+        setShowDraftConfirm(false);
+        setErrors({
+          submit: res?.error || 'Failed to save draft maintenance issue.'
+        });
+      }
+    } catch (err) {
+      setShowDraftConfirm(false);
+      setErrors({
+        submit: err?.message || 'Failed to save draft maintenance issue.'
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -240,47 +280,13 @@ export default function NewMaintenanceModal() {
     setIsSubmitting(true);
 
     try {
-      const uploadedAttachments = [];
-      for (let i = 0; i < attachments.length; i += 1) {
-        const item = attachments[i];
-        const uploaded = await adminApi.uploadFile(item.file);
-        uploadedAttachments.push({
-          id: `att-${Date.now()}-${i + 1}`,
-          rawUrl: uploaded?.url || '',
-          url: uploaded?.url || '',
-          fileName: uploaded?.fileName || item.fileName,
-          fileType: uploaded?.fileType || item.fileType,
-          fileSizeFormatted: uploaded?.fileSizeFormatted || item.fileSizeFormatted
-        });
-      }
-
-      const resolvedBlockName = currentBlock ? currentBlock.name : null;
-      const resolvedFloorName = currentFloor ? currentFloor.name : null;
-      const specificityText = formData.locationDescription.trim();
-
-      const res = await createMaintenanceRequest({
-        title: formData.title.trim(),
-        category: formData.category,
-        priority: formData.priority,
-        apartmentId: formData.apartmentId,
-        apartmentName: currentApartment?.name || 'Property Community',
-        blockId: formData.blockId || null,
-        blockName: resolvedBlockName,
-        floorId: formData.floorId || null,
-        floorName: resolvedFloorName,
-        flatNumber: null,
-        scope: formData.floorId ? 'Floor' : formData.blockId ? 'Block' : 'Common Area',
-        locationDescription: specificityText,
-        reportedDate: formData.reportedDate,
-        description: formData.description.trim(),
-        reportedBy: formData.reportedBy.trim() || currentUser?.name || 'Admin Portal',
-        attachments: uploadedAttachments
-      });
+      const payload = buildIssuePayload('Reported');
+      const res = editingDraftId
+        ? await updateMaintenanceRequest(editingDraftId, payload)
+        : await createMaintenanceRequest(payload);
 
       if (res?.success) {
-        revokePreviews(attachments);
-        setAttachments([]);
-        setNewMaintenanceModalApartmentId(null);
+        closeImmediately();
       } else {
         setErrors({
           submit: res?.error || 'Failed to submit maintenance issue. Please try again.'
@@ -288,7 +294,7 @@ export default function NewMaintenanceModal() {
       }
     } catch (err) {
       setErrors({
-        submit: err?.message || 'Failed to upload attachments or save maintenance issue.'
+        submit: err?.message || 'Failed to save maintenance issue.'
       });
     } finally {
       setIsSubmitting(false);
@@ -303,50 +309,48 @@ export default function NewMaintenanceModal() {
   };
 
   return (
-    <Modal
-      isOpen={Boolean(newMaintenanceModalApartmentId)}
-      onClose={handleClose}
-      title="Report Maintenance & Facility Issue"
-      size="lg"
-    >
-      <form
-        noValidate
-        onSubmit={handleSubmit}
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          height: '100%',
-          flex: 1,
-          minHeight: 0,
-          overflow: 'hidden'
-        }}
+    <>
+      <Modal
+        isOpen={Boolean(newMaintenanceModalApartmentId)}
+        onClose={handleRequestClose}
+        title="Report Maintenance & Facility Issue"
+        size="lg"
       >
-        <div
-          className="modal-body"
+        <form
+          noValidate
+          onSubmit={handleSubmit}
           style={{
-            flex: 1,
-            overflowY: 'auto',
-            minHeight: 0,
             display: 'flex',
             flexDirection: 'column',
-            gap: '1rem'
+            height: '100%',
+            flex: 1,
+            minHeight: 0,
+            overflow: 'hidden'
           }}
         >
-          {/* Context Banner: Property / Block / Floor Scope */}
           <div
+            className="modal-body"
             style={{
+              flex: 1,
+              overflowY: 'auto',
+              minHeight: 0,
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: '0.5rem',
-              padding: '0.75rem 1rem',
-              backgroundColor: 'var(--light-blue)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--primary-blue-border)'
+              flexDirection: 'column',
+              gap: '1rem'
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+            {/* Property Context Card (without right-side scope badge) */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                padding: '0.75rem 1rem',
+                backgroundColor: 'var(--light-blue)',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid var(--primary-blue-border)'
+              }}
+            >
               <Building2 size={16} color="var(--primary-blue)" style={{ flexShrink: 0 }} />
               <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
                 {currentApartment?.name || 'Selected Property'}
@@ -354,385 +358,271 @@ export default function NewMaintenanceModal() {
                 {currentFloor ? ` • ${currentFloor.name}` : ''}
               </div>
             </div>
-            <span className="badge badge-blue" style={{ fontSize: '0.6875rem' }}>
-              Apartment / Block / Floor Level
-            </span>
-          </div>
 
-          {/* Issue / Complaint Title */}
-          <div>
-            <label className="form-label">
-              Complaint / Issue Title <span style={{ color: 'var(--error)' }}>*</span>
-            </label>
-            <input
-              type="text"
-              className="form-input"
-              placeholder="e.g. Passenger Lift #2 sensor error or Water pressure low in B-Wing"
-              value={formData.title}
-              onChange={(e) => updateField('title', e.target.value)}
-              style={errors.title ? { borderColor: 'var(--error)' } : undefined}
-              required
-            />
-            {errors.title && <div style={errorStyle}>{errors.title}</div>}
-          </div>
-
-          {/* Category & Priority */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.875rem' }}>
+            {/* Issue Title */}
             <div>
               <label className="form-label">
-                Maintenance Category <span style={{ color: 'var(--error)' }}>*</span>
+                Issue Title <span style={{ color: 'var(--error)' }}>*</span>
               </label>
-              <select
-                className="form-select"
-                value={formData.category}
-                onChange={(e) => updateField('category', e.target.value)}
-                style={errors.category ? { borderColor: 'var(--error)' } : undefined}
+              <input
+                type="text"
+                className="form-input"
+                placeholder="Enter issue title (e.g. Passenger Lift #2 sensor error)"
+                value={formData.title}
+                onChange={(e) => updateField('title', e.target.value)}
+                style={errors.title ? { borderColor: 'var(--error)' } : undefined}
                 required
-              >
-                <option value="">Select Maintenance Category</option>
-                {categories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-              {errors.category && <div style={errorStyle}>{errors.category}</div>}
+              />
+              {errors.title && <div style={errorStyle}>{errors.title}</div>}
             </div>
 
-            <div>
-              <label className="form-label">
-                Priority Level <span style={{ color: 'var(--error)' }}>*</span>
-              </label>
-              <select
-                className="form-select"
-                value={formData.priority}
-                onChange={(e) => updateField('priority', e.target.value)}
-                style={errors.priority ? { borderColor: 'var(--error)' } : undefined}
-                required
-              >
-                <option value="">Select Priority</option>
-                <option value="Normal">Normal</option>
-                <option value="High">High</option>
-              </select>
-              {errors.priority && <div style={errorStyle}>{errors.priority}</div>}
-            </div>
-          </div>
-
-          {/* Location Hierarchy Selection (Strictly Apartment, Block, Floor — No Flat Level) */}
-          <div
-            style={{
-              padding: '1rem',
-              backgroundColor: 'var(--bg-subtle)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--border-color)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.875rem'
-            }}
-          >
-            <div className="text-xs font-semibold" style={{ color: 'var(--dark-navy)', letterSpacing: '0.03em' }}>
-              PROPERTY & FACILITY LOCATION
-            </div>
-
+            {/* Category & Priority */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.875rem' }}>
               <div>
                 <label className="form-label">
-                  Apartment Community <span style={{ color: 'var(--error)' }}>*</span>
+                  Maintenance Category <span style={{ color: 'var(--error)' }}>*</span>
                 </label>
                 <select
                   className="form-select"
-                  value={formData.apartmentId}
-                  onChange={(e) => {
-                    const nextAptId = e.target.value;
-                    setFormData((prev) => ({
-                      ...prev,
-                      apartmentId: nextAptId,
-                      blockId: '',
-                      floorId: ''
-                    }));
-                    if (errors.apartmentId) {
-                      setErrors((prev) => {
-                        const next = { ...prev };
-                        delete next.apartmentId;
-                        return next;
-                      });
-                    }
-                  }}
-                  style={errors.apartmentId ? { borderColor: 'var(--error)' } : undefined}
+                  value={formData.category}
+                  onChange={(e) => updateField('category', e.target.value)}
+                  style={errors.category ? { borderColor: 'var(--error)' } : undefined}
                   required
                 >
-                  <option value="">Select Apartment Community</option>
-                  {(apartments || []).map((apt) => (
-                    <option key={apt.id} value={apt.id}>
-                      {apt.name}
+                  <option value="">Select Maintenance Category</option>
+                  {categories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
                     </option>
                   ))}
                 </select>
-                {errors.apartmentId && <div style={errorStyle}>{errors.apartmentId}</div>}
+                {errors.category && <div style={errorStyle}>{errors.category}</div>}
               </div>
 
               <div>
-                <label className="form-label">Block / Tower (Optional)</label>
+                <label className="form-label">
+                  Priority Level <span style={{ color: 'var(--error)' }}>*</span>
+                </label>
                 <select
                   className="form-select"
-                  value={formData.blockId}
-                  onChange={(e) =>
-                    setFormData((prev) => ({
-                      ...prev,
-                      blockId: e.target.value,
-                      floorId: ''
-                    }))
-                  }
+                  value={formData.priority}
+                  onChange={(e) => updateField('priority', e.target.value)}
+                  style={errors.priority ? { borderColor: 'var(--error)' } : undefined}
+                  required
                 >
-                  <option value="">Common Area (Entire Property)</option>
-                  {(currentApartment?.blocks || []).map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
+                  <option value="">Select Priority</option>
+                  <option value="Normal">Normal</option>
+                  <option value="Urgent">Urgent</option>
                 </select>
+                {errors.priority && <div style={errorStyle}>{errors.priority}</div>}
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.875rem' }}>
-              {formData.blockId && (
+            {/* Location Hierarchy Selection (Strictly Apartment, Block/Tower, Floor) */}
+            <div
+              style={{
+                padding: '1rem',
+                backgroundColor: 'var(--bg-subtle)',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid var(--border-color)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.875rem'
+              }}
+            >
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.875rem' }}>
                 <div>
-                  <label className="form-label">Floor (Optional)</label>
+                  <label className="form-label">
+                    Apartment Community <span style={{ color: 'var(--error)' }}>*</span>
+                  </label>
                   <select
                     className="form-select"
-                    value={formData.floorId}
-                    onChange={(e) => updateField('floorId', e.target.value)}
+                    value={formData.apartmentId}
+                    onChange={(e) => {
+                      hasUserEditedRef.current = true;
+                      const nextAptId = e.target.value;
+                      setFormData((prev) => ({
+                        ...prev,
+                        apartmentId: nextAptId,
+                        blockId: '',
+                        floorId: ''
+                      }));
+                      if (errors.apartmentId) {
+                        setErrors((prev) => {
+                          const next = { ...prev };
+                          delete next.apartmentId;
+                          return next;
+                        });
+                      }
+                    }}
+                    style={errors.apartmentId ? { borderColor: 'var(--error)' } : undefined}
+                    required
                   >
-                    <option value="">Block Common Area</option>
-                    {(currentBlock?.floors || []).map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name}
+                    <option value="">Select Apartment Community</option>
+                    {(apartments || []).map((apt) => (
+                      <option key={apt.id} value={apt.id}>
+                        {apt.name}
+                      </option>
+                    ))}
+                  </select>
+                  {errors.apartmentId && <div style={errorStyle}>{errors.apartmentId}</div>}
+                </div>
+
+                <div>
+                  <label className="form-label">Block / Tower</label>
+                  <select
+                    className="form-select"
+                    value={formData.blockId}
+                    onChange={(e) => {
+                      hasUserEditedRef.current = true;
+                      setFormData((prev) => ({
+                        ...prev,
+                        blockId: e.target.value,
+                        floorId: ''
+                      }));
+                    }}
+                  >
+                    <option value="">Common Area (Entire Property)</option>
+                    {(currentApartment?.blocks || []).map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
                       </option>
                     ))}
                   </select>
                 </div>
-              )}
 
-              <div style={!formData.blockId ? { gridColumn: '1 / -1' } : undefined}>
-                <label className="form-label">
-                  Specific Location / Affected Area <span style={{ color: 'var(--error)' }}>*</span>
-                </label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="e.g. Tower A Floor 6 Lift Lobby, Central Park North"
-                  value={formData.locationDescription}
-                  onChange={(e) => updateField('locationDescription', e.target.value)}
-                  style={errors.locationDescription ? { borderColor: 'var(--error)' } : undefined}
-                  required
-                />
-                {errors.locationDescription && (
-                  <div style={errorStyle}>{errors.locationDescription}</div>
+                {formData.blockId && (
+                  <div>
+                    <label className="form-label">Floor</label>
+                    <select
+                      className="form-select"
+                      value={formData.floorId}
+                      onChange={(e) => updateField('floorId', e.target.value)}
+                    >
+                      <option value="">Block Common Area</option>
+                      {(currentBlock?.floors || []).map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 )}
               </div>
             </div>
-          </div>
 
-          {/* Reported Date & Reported By */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.875rem' }}>
+            {/* Reported Date & Reported By */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.875rem' }}>
+              <div>
+                <label className="form-label">
+                  Reported Date <span style={{ color: 'var(--error)' }}>*</span>
+                </label>
+                <input
+                  type="date"
+                  className="form-input"
+                  value={formData.reportedDate}
+                  onChange={(e) => updateField('reportedDate', e.target.value)}
+                  style={errors.reportedDate ? { borderColor: 'var(--error)' } : undefined}
+                  required
+                />
+                {errors.reportedDate && <div style={errorStyle}>{errors.reportedDate}</div>}
+              </div>
+
+              <div>
+                <label className="form-label">Reported By</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="Enter reporter name"
+                  value={formData.reportedBy}
+                  onChange={(e) => updateField('reportedBy', e.target.value)}
+                />
+              </div>
+            </div>
+
+            {/* Detailed Description */}
             <div>
-              <label className="form-label">
-                Reported Date <span style={{ color: 'var(--error)' }}>*</span>
-              </label>
-              <input
-                type="date"
-                className="form-input"
-                value={formData.reportedDate}
-                onChange={(e) => updateField('reportedDate', e.target.value)}
-                style={errors.reportedDate ? { borderColor: 'var(--error)' } : undefined}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.375rem' }}>
+                <label className="form-label" style={{ marginBottom: 0 }}>
+                  Detailed Description of Problem <span style={{ color: 'var(--error)' }}>*</span>
+                </label>
+                <span className="text-xs text-muted">
+                  {formData.description.trim().length} / 15 min chars
+                </span>
+              </div>
+              <textarea
+                className="form-textarea"
+                rows={4}
+                placeholder="Describe symptoms, when it started, or safety precautions taken"
+                value={formData.description}
+                onChange={(e) => updateField('description', e.target.value)}
+                style={errors.description ? { borderColor: 'var(--error)' } : undefined}
                 required
               />
-              {errors.reportedDate && <div style={errorStyle}>{errors.reportedDate}</div>}
+              {errors.description && <div style={errorStyle}>{errors.description}</div>}
             </div>
 
-            <div>
-              <label className="form-label">Reported By</label>
-              <input
-                type="text"
-                className="form-input"
-                placeholder="Enter reporter name"
-                value={formData.reportedBy}
-                onChange={(e) => updateField('reportedBy', e.target.value)}
-              />
-            </div>
-          </div>
-
-          {/* Detailed Description (Matching RWA 15-char validation rule) */}
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.375rem' }}>
-              <label className="form-label" style={{ marginBottom: 0 }}>
-                Detailed Description of Problem <span style={{ color: 'var(--error)' }}>*</span>
-              </label>
-              <span className="text-xs text-muted">
-                {formData.description.trim().length} / 15 min chars
-              </span>
-            </div>
-            <textarea
-              className="form-textarea"
-              rows={4}
-              placeholder="Describe symptoms, when it started, error codes on display, or any safety precautions taken..."
-              value={formData.description}
-              onChange={(e) => updateField('description', e.target.value)}
-              style={errors.description ? { borderColor: 'var(--error)' } : undefined}
-              required
+            {/* Unified Multi-Image Upload Zone (shared with Property Images) */}
+            <ImageUploadDropzone
+              label="Attach Photos"
+              images={attachments}
+              onAddImages={handleAddPhotos}
+              onRemoveImage={handleRemovePhoto}
+              onUploadingChange={setIsUploadingPhotos}
+              disabled={isSubmitting}
+              showCoverControl={false}
             />
-            {errors.description && <div style={errorStyle}>{errors.description}</div>}
-          </div>
 
-          {/* Photo / Attachment Upload UI (Reusing RWA attachment zone & /api/Upload) */}
-          <div>
-            <label className="form-label">Attach Photos / Supporting Files</label>
-            <div
-              onClick={() => fileInputRef.current?.click()}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  fileInputRef.current?.click();
-                }
-              }}
-              style={{
-                border: '2px dashed var(--border-color)',
-                borderRadius: 'var(--radius-md)',
-                padding: '1.125rem',
-                textAlign: 'center',
-                backgroundColor: 'var(--bg-subtle)',
-                cursor: 'pointer'
-              }}
-            >
-              <Upload size={22} style={{ color: 'var(--primary-blue)', margin: '0 auto 0.375rem' }} />
-              <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-main)' }}>
-                Click to attach images or PDFs (PNG, JPG, WEBP, PDF • max 10 MB)
-              </div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*,.pdf"
-                multiple
-                style={{ display: 'none' }}
-                id="admin-maintenance-attachments"
-                onChange={handleFileSelect}
-              />
-              <span
-                className="btn btn-secondary btn-sm"
-                style={{ marginTop: '0.625rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
-              >
-                <Upload size={13} />
-                Browse Files
-              </span>
-            </div>
-            {errors.attachments && <div style={errorStyle}>{errors.attachments}</div>}
-
-            {attachments.length > 0 && (
+            {errors.submit && (
               <div
                 style={{
-                  marginTop: '0.75rem',
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))',
-                  gap: '0.625rem'
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  padding: '0.75rem 0.875rem',
+                  backgroundColor: 'var(--error-bg)',
+                  border: '1px solid var(--error-border)',
+                  color: 'var(--error)',
+                  borderRadius: 'var(--radius-sm)',
+                  fontSize: '0.8125rem',
+                  fontWeight: 600
                 }}
               >
-                {attachments.map((att) => (
-                  <div
-                    key={att.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.625rem',
-                      padding: '0.5rem 0.625rem',
-                      backgroundColor: 'var(--bg-card)',
-                      border: '1px solid var(--border-color)',
-                      borderRadius: 'var(--radius-sm)'
-                    }}
-                  >
-                    {att.isImage && att.previewUrl ? (
-                      <img
-                        src={att.previewUrl}
-                        alt={att.fileName}
-                        style={{
-                          width: '38px',
-                          height: '38px',
-                          objectFit: 'cover',
-                          borderRadius: 'var(--radius-sm)',
-                          flexShrink: 0
-                        }}
-                      />
-                    ) : (
-                      <FileText size={20} color="var(--primary-blue)" style={{ flexShrink: 0 }} />
-                    )}
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div
-                        style={{
-                          fontSize: '0.75rem',
-                          fontWeight: 600,
-                          color: 'var(--dark-navy)',
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis'
-                        }}
-                        title={att.fileName}
-                      >
-                        {att.fileName}
-                      </div>
-                      <div className="text-xs text-muted">{att.fileSizeFormatted}</div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-icon-sm"
-                      onClick={() => handleRemoveAttachment(att.id)}
-                      aria-label={`Remove ${att.fileName}`}
-                      title="Remove attachment"
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-                ))}
+                <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                <span>{errors.submit}</span>
               </div>
             )}
           </div>
 
-          {errors.submit && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                padding: '0.75rem 0.875rem',
-                backgroundColor: 'var(--error-bg)',
-                border: '1px solid var(--error-border)',
-                color: 'var(--error)',
-                borderRadius: 'var(--radius-sm)',
-                fontSize: '0.8125rem',
-                fontWeight: 600
-              }}
+          <div className="modal-footer" style={{ flexShrink: 0 }}>
+            <button
+              type="button"
+              className="btn btn-cancel"
+              onClick={handleRequestClose}
+              disabled={isSubmitting || isUploadingPhotos}
             >
-              <AlertCircle size={16} style={{ flexShrink: 0 }} />
-              <span>{errors.submit}</span>
-            </div>
-          )}
-        </div>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={isSubmitting || isUploadingPhotos}
+            >
+              {isSubmitting ? 'Submitting Issue...' : 'Submit Maintenance Issue'}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
-        <div className="modal-footer" style={{ flexShrink: 0 }}>
-          <button
-            type="button"
-            className="btn btn-cancel"
-            onClick={handleClose}
-            disabled={isSubmitting}
-          >
-            Cancel
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={isSubmitting}>
-            <PlusCircle size={16} />
-            {isSubmitting ? 'Submitting Issue...' : 'Submit Maintenance Issue'}
-          </button>
-        </div>
-      </form>
-    </Modal>
+      <DraftConfirmDialog
+        isOpen={showDraftConfirm}
+        entityLabel="maintenance issue"
+        saveDraftLabel="Save Draft"
+        isSaving={isSubmitting}
+        onSaveDraft={handleSaveDraft}
+        onDiscard={closeImmediately}
+        onContinue={() => setShowDraftConfirm(false)}
+      />
+    </>
   );
 }

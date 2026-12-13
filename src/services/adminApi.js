@@ -173,6 +173,28 @@ export const adminApi = {
       }
     });
   },
+  getNotifications(params = {}) {
+    return apiRequest('/api/Auth/notifications', { params });
+  },
+  addNotification(payload) {
+    return apiRequest('/api/Auth/notifications', {
+      method: 'POST',
+      body: {
+        propertyId: payload.propertyId || null,
+        targetPortal: payload.targetPortal || 'All',
+        title: payload.title,
+        message: payload.message,
+        notificationType: payload.notificationType || 'info',
+        relatedType: payload.relatedType || null,
+        relatedId: payload.relatedId || null
+      }
+    });
+  },
+  markNotificationRead(id) {
+    return apiRequest(`/api/Auth/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'PATCH'
+    });
+  },
 
   // ==========================================
   // DASHBOARD

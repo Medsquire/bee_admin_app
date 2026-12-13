@@ -355,7 +355,8 @@ export default function Properties() {
               )}
 
               {((currentApartment.parkingLevels && currentApartment.parkingLevels.length > 0) ||
-                (currentApartment.lifts && currentApartment.lifts.length > 0)) && (
+                (currentApartment.lifts && currentApartment.lifts.length > 0) ||
+                (currentApartment.commonAreas && currentApartment.commonAreas.length > 0)) && (
                 <div
                   style={{
                     marginTop: '1.25rem',
@@ -371,9 +372,50 @@ export default function Properties() {
                           Parking Levels ({currentApartment.parkingLevels.length})
                         </h3>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                          {currentApartment.parkingLevels.map((lvl, idx) => (
+                          {currentApartment.parkingLevels.map((lvl, idx) => {
+                            const lvlSlots = lvl.slots || [];
+                            const assignedCount = lvlSlots.filter(
+                              (s) =>
+                                String(s.status || '').toLowerCase() === 'assigned' ||
+                                (s.assignmentScope && s.assignmentScope !== 'Unassigned')
+                            ).length;
+                            const availableCount = Math.max(0, lvlSlots.length - assignedCount);
+                            return (
+                              <div
+                                key={lvl.id || idx}
+                                style={{
+                                  padding: '0.6rem 0.75rem',
+                                  backgroundColor: 'var(--bg-subtle)',
+                                  borderRadius: 'var(--radius-sm)',
+                                  border: '1px solid var(--border-color)'
+                                }}
+                              >
+                                <div style={{ fontWeight: 700, fontSize: '0.8125rem', color: 'var(--dark-navy)' }}>
+                                  {lvl.name} {lvl.levelCode ? `(${lvl.levelCode})` : ''}
+                                </div>
+                                <div className="text-xs text-muted" style={{ marginTop: '0.2rem' }}>
+                                  {lvlSlots.length > 0
+                                    ? `Total: ${lvlSlots.length} • Assigned: ${assignedCount} • Available: ${availableCount}`
+                                    : `2W: ${lvl.twoWheelerCapacity || 0} • 4W: ${lvl.fourWheelerCapacity || 0} • Visitor: ${lvl.visitorCapacity || 0}`}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {currentApartment.commonAreas && currentApartment.commonAreas.length > 0 && (
+                    <div className="card">
+                      <div className="card-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                        <h3 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
+                          Property Common Areas ({currentApartment.commonAreas.length})
+                        </h3>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                          {currentApartment.commonAreas.map((ca, idx) => (
                             <div
-                              key={lvl.id || idx}
+                              key={ca.id || idx}
                               style={{
                                 padding: '0.6rem 0.75rem',
                                 backgroundColor: 'var(--bg-subtle)',
@@ -382,15 +424,13 @@ export default function Properties() {
                               }}
                             >
                               <div style={{ fontWeight: 700, fontSize: '0.8125rem', color: 'var(--dark-navy)' }}>
-                                {lvl.name}
+                                {ca.name} <span className="text-xs text-muted">({ca.category})</span>
                               </div>
-                              <div className="text-xs text-muted" style={{ marginTop: '0.2rem' }}>
-                                {(lvl.slots || []).length > 0
-                                  ? lvl.slots
-                                      .map((s) => `${s.category}: ${s.capacity || 0} slots`)
-                                      .join(' • ')
-                                  : 'No parking slots configured'}
-                              </div>
+                              {(ca.location || ca.details) && (
+                                <div className="text-xs text-muted" style={{ marginTop: '0.15rem' }}>
+                                  {[ca.location, ca.details].filter(Boolean).join(' • ')}
+                                </div>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -518,7 +558,7 @@ export default function Properties() {
                     {currentFloor.name}
                   </h2>
                   <p className="text-xs" style={{ marginTop: '0.25rem', color: '#CBD5E1' }}>
-                    {currentApartment.name} • {currentBlock.name} • {currentFloor.totalFlats || (currentFloor.flats?.length || 0)} Units
+                    {currentApartment.name} • {currentBlock.name} • {(currentFloor.flats || []).filter((f) => !f.isHidden).length} Units
                   </p>
                 </div>
 
@@ -526,9 +566,12 @@ export default function Properties() {
                   <div style={{ textAlign: 'right' }}>
                     <div className="text-xs" style={{ color: '#BAE6FD' }}>Occupancy</div>
                     <div style={{ fontWeight: 700, color: '#FFFFFF', fontSize: '0.9375rem' }}>
-                      <span style={{ color: '#86EFAC' }}>{currentFloor.occupiedFlats}</span> / {currentFloor.totalFlats || (currentFloor.flats?.length || 0)} Flats
+                      <span style={{ color: '#86EFAC' }}>
+                        {(currentFloor.flats || []).filter((f) => !f.isHidden && f.status === 'Occupied').length}
+                      </span>{' '}
+                      / {(currentFloor.flats || []).filter((f) => !f.isHidden).length} Flats
                       <span style={{ color: '#FDE68A', fontSize: '0.75rem', marginLeft: '0.45rem' }}>
-                        ({currentFloor.vacantFlats} Vacant)
+                        ({(currentFloor.flats || []).filter((f) => !f.isHidden && f.status !== 'Occupied').length} Vacant)
                       </span>
                     </div>
                   </div>
@@ -573,7 +616,9 @@ export default function Properties() {
                     gap: '1.25rem'
                   }}
                 >
-                  {(currentFloor.flats || []).map((flat) => (
+                  {(currentFloor.flats || [])
+                    .filter((flat) => !flat.isHidden)
+                    .map((flat) => (
                     <FlatCard
                       key={flat.number}
                       flat={flat}

@@ -1,6 +1,21 @@
 import React, { useState, useRef, useEffect } from 'react';
+import Modal from '../common/Modal';
 import { useApp } from '../../context/AppContext';
-import { Search, Bell, Menu, CheckCircle2, AlertTriangle, ShieldCheck, FileText, Wrench, X, LogOut, ChevronDown } from 'lucide-react';
+import { Search, Bell, Menu, CheckCircle2, AlertTriangle, ShieldCheck, FileText, Wrench, X, LogOut, ChevronDown, Plus, Send, Megaphone } from 'lucide-react';
+
+const RECIPIENT_GROUPS = [
+  { value: 'All', label: 'Everyone' },
+  { value: 'RWA', label: 'RWA Members' },
+  { value: 'Agency', label: 'Agencies' }
+];
+
+function getRecipientLabel(targetPortal) {
+  const norm = String(targetPortal || '').trim().toLowerCase();
+  if (norm === 'rwa') return 'RWA Members';
+  if (norm === 'agency' || norm === 'agencies') return 'Agencies';
+  if (norm === 'resident') return 'Residents';
+  return 'Everyone';
+}
 
 export default function Header() {
   const {
@@ -10,6 +25,8 @@ export default function Header() {
     setGlobalSearchQuery,
     setIsMobileSidebarOpen,
     activities,
+    notifications,
+    sendNotification,
     apartments,
     agencies,
     maintenanceRequests,
@@ -18,6 +35,14 @@ export default function Header() {
   } = useApp();
 
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
+  const [isSendModalOpen, setIsSendModalOpen] = useState(false);
+  const [notifForm, setNotifForm] = useState({
+    targetPortal: 'All',
+    title: '',
+    message: ''
+  });
+  const [notifError, setNotifError] = useState('');
+  const [isSendingNotif, setIsSendingNotif] = useState(false);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -347,16 +372,69 @@ export default function Header() {
                   borderBottom: '1px solid var(--border-color)',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between'
+                  justifyContent: 'space-between',
+                  gap: '0.5rem'
                 }}
               >
                 <div style={{ fontWeight: 700, fontSize: '0.875rem', color: 'var(--dark-navy)' }}>
                   Notifications
                 </div>
-                <span className="badge badge-blue">Recent</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <span className="badge badge-blue">Recent</span>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-icon-sm"
+                    onClick={() => {
+                      setNotifError('');
+                      setNotifForm({ targetPortal: 'All', title: '', message: '' });
+                      setIsNotificationOpen(false);
+                      setIsSendModalOpen(true);
+                    }}
+                    title="Send Notification"
+                    aria-label="Send notification"
+                    style={{ width: '24px', height: '24px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Plus size={14} />
+                  </button>
+                </div>
               </div>
-              <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
-                {activities.slice(0, 5).map((act) => (
+              <div style={{ maxHeight: '320px', overflowY: 'auto' }}>
+                {(notifications || []).map((n) => (
+                  <div
+                    key={`notif-${n.id}`}
+                    style={{
+                      padding: '0.75rem 1rem',
+                      borderBottom: '1px solid var(--border-light)',
+                      display: 'flex',
+                      gap: '0.75rem',
+                      alignItems: 'flex-start',
+                      backgroundColor: 'var(--bg-subtle)'
+                    }}
+                  >
+                    <div style={{ marginTop: '0.2rem' }}>
+                      <Megaphone size={16} color="var(--primary-blue)" />
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', flexWrap: 'wrap' }}>
+                        <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--dark-navy)' }}>
+                          {n.title}
+                        </div>
+                        <span className="badge badge-slate" style={{ fontSize: '0.65rem' }}>
+                          {getRecipientLabel(n.targetPortal)}
+                        </span>
+                      </div>
+                      <div className="text-xs text-muted" style={{ marginTop: '0.2rem' }}>
+                        {n.message}
+                      </div>
+                      {n.createdAt && (
+                        <div className="text-xs" style={{ color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                          {String(n.createdAt).replace('T', ' ').slice(0, 16)}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                {(activities || []).slice(0, 5).map((act) => (
                   <div
                     key={act.id}
                     style={{
@@ -381,10 +459,145 @@ export default function Header() {
                     </div>
                   </div>
                 ))}
+                {(notifications || []).length === 0 && (activities || []).length === 0 && (
+                  <div className="text-xs text-muted" style={{ padding: '1.25rem', textAlign: 'center' }}>
+                    No recent notifications.
+                  </div>
+                )}
               </div>
             </div>
           )}
         </div>
+
+        {/* Send Notification Popup (Requirement 10) */}
+        <Modal
+          isOpen={isSendModalOpen}
+          onClose={() => {
+            if (!isSendingNotif) setIsSendModalOpen(false);
+          }}
+          title="Send Notification"
+          size="md"
+        >
+          <form
+            noValidate
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!notifForm.title.trim()) {
+                setNotifError('Please enter a notification title.');
+                return;
+              }
+              if (!notifForm.message.trim()) {
+                setNotifError('Please enter a notification message.');
+                return;
+              }
+              setNotifError('');
+              setIsSendingNotif(true);
+              try {
+                const res = await sendNotification({
+                  targetPortal: notifForm.targetPortal,
+                  title: notifForm.title.trim(),
+                  message: notifForm.message.trim()
+                });
+                if (res?.success) {
+                  setIsSendModalOpen(false);
+                } else {
+                  setNotifError(res?.error || 'Failed to send notification.');
+                }
+              } finally {
+                setIsSendingNotif(false);
+              }
+            }}
+            style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}
+          >
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem', flex: 1, overflowY: 'auto' }}>
+              <div>
+                <label className="form-label">
+                  Recipient Group <span style={{ color: 'var(--error)' }}>*</span>
+                </label>
+                <select
+                  className="form-select"
+                  value={notifForm.targetPortal}
+                  onChange={(e) => setNotifForm((p) => ({ ...p, targetPortal: e.target.value }))}
+                >
+                  {RECIPIENT_GROUPS.map((grp) => (
+                    <option key={grp.value} value={grp.value}>
+                      {grp.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="form-label">
+                  Notification Title <span style={{ color: 'var(--error)' }}>*</span>
+                </label>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="Enter notification title"
+                  value={notifForm.title}
+                  onChange={(e) => {
+                    setNotifForm((p) => ({ ...p, title: e.target.value }));
+                    if (notifError) setNotifError('');
+                  }}
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="form-label">
+                  Notification Message <span style={{ color: 'var(--error)' }}>*</span>
+                </label>
+                <textarea
+                  className="form-textarea"
+                  rows={4}
+                  placeholder="Enter notification message"
+                  value={notifForm.message}
+                  onChange={(e) => {
+                    setNotifForm((p) => ({ ...p, message: e.target.value }));
+                    if (notifError) setNotifError('');
+                  }}
+                  required
+                />
+              </div>
+
+              {notifError && (
+                <div
+                  style={{
+                    padding: '0.625rem 0.85rem',
+                    borderRadius: 'var(--radius-sm)',
+                    backgroundColor: 'var(--error-bg)',
+                    border: '1px solid var(--error-border)',
+                    color: 'var(--error)',
+                    fontSize: '0.8125rem',
+                    fontWeight: 600
+                  }}
+                >
+                  {notifError}
+                </div>
+              )}
+            </div>
+
+            <div className="modal-footer" style={{ flexShrink: 0 }}>
+              <button
+                type="button"
+                className="btn btn-cancel"
+                onClick={() => setIsSendModalOpen(false)}
+                disabled={isSendingNotif}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={isSendingNotif}
+              >
+                <Send size={14} />
+                {isSendingNotif ? 'Sending...' : 'Send Notification'}
+              </button>
+            </div>
+          </form>
+        </Modal>
 
         {/* Admin Profile Pill & Dropdown */}
         <div ref={profileRef} style={{ position: 'relative' }}>

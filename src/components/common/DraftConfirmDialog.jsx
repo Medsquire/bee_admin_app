@@ -8,6 +8,7 @@ import { AlertTriangle, Save, Trash2, ArrowLeft } from 'lucide-react';
 export default function DraftConfirmDialog({
   isOpen,
   entityLabel = 'record',
+  saveDraftLabel = 'Save Draft',
   isSaving = false,
   onSaveDraft,
   onDiscard,
@@ -111,7 +112,7 @@ export default function DraftConfirmDialog({
             disabled={isSaving}
           >
             <Save size={15} />
-            {isSaving ? 'Saving Draft...' : 'Save as Draft'}
+            {isSaving ? 'Saving Draft...' : saveDraftLabel}
           </button>
         </div>
       </div>

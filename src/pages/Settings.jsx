@@ -1887,10 +1887,8 @@ export default function Settings() {
                   value={prefForm.defaultRequestPriority}
                   onChange={(e) => setPrefForm({ ...prefForm, defaultRequestPriority: e.target.value })}
                 >
-                  <option value="Low">Low</option>
                   <option value="Normal">Normal</option>
-                  <option value="High">High</option>
-                  <option value="Urgent / Critical">Urgent / Critical</option>
+                  <option value="Urgent">Urgent</option>
                 </select>
               </div>
             </div>

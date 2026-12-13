@@ -1893,14 +1893,9 @@ export default function AgencyOnboardingModal() {
             return (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  <div>
-                    <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
-                      5. Property Assignment
-                    </h3>
-                    <p className="text-xs text-muted" style={{ marginTop: '0.25rem' }}>
-                      Select one or more active properties this agency is assigned to serve.
-                    </p>
-                  </div>
+                  <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
+                    5. Property Assignment
+                  </h3>
                   <span className="badge badge-blue">
                     {selectedCount} {selectedCount === 1 ? 'Property' : 'Properties'} Selected
                   </span>

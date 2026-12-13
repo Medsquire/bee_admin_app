@@ -85,7 +85,7 @@ export default function RWAManagementModal() {
     const currentId = rwaModalApartmentId ? String(rwaModalApartmentId) : null;
     if (lastResetAptIdRef.current !== currentId) {
       lastResetAptIdRef.current = currentId;
-      setIsEditing(apartment && !apartment.rwa ? true : false);
+      setIsEditing(false);
       setIsMemberFormOpen(false);
       setEditingMemberIndex(null);
       setIsAddingRole(false);
@@ -113,6 +113,9 @@ export default function RWAManagementModal() {
         president: apartment.rwa.president || '',
         secretary: apartment.rwa.secretary || '',
         treasurer: apartment.rwa.treasurer || '',
+        contactPhone: apartment.rwa.contactPhone || '',
+        contactEmail: apartment.rwa.contactEmail || '',
+        officeHours: apartment.rwa.officeHours || '',
         committee: Array.isArray(apartment.rwa.committee)
           ? apartment.rwa.committee.map((m) => ({
               ...m,
@@ -337,6 +340,7 @@ export default function RWAManagementModal() {
   );
 
   return (
+    <>
     <Modal
       isOpen={Boolean(rwaModalApartmentId)}
       onClose={handleCloseModal}
@@ -344,7 +348,7 @@ export default function RWAManagementModal() {
       size="xl"
     >
       <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-        {/* 1. Top Section: Only Status Badge & Edit Button (No Summary Cards) */}
+        {/* 1. Top Row: Edit button immediately to the left of Status badge on the right */}
         <div
           style={{
             display: 'flex',
@@ -356,8 +360,10 @@ export default function RWAManagementModal() {
             borderBottom: '1px solid var(--border-color)'
           }}
         >
-          <StatusBadge status={formData.status || 'Active'} />
-          {!isEditing && (
+          <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--dark-navy)' }}>
+            {formData.name}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginLeft: 'auto' }}>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -366,141 +372,11 @@ export default function RWAManagementModal() {
               <Edit2 size={13} />
               Edit
             </button>
-          )}
+            <StatusBadge status={formData.status || 'Active'} />
+          </div>
         </div>
 
-        {/* 2. Principal Executive Section (Clean & Simple, No Cards, No Phone/Email/Office Hours) */}
-        {isEditing ? (
-          <form
-            onSubmit={handleSaveRWA}
-            style={{
-              padding: '1rem 1.25rem',
-              backgroundColor: 'var(--bg-subtle)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px solid var(--border-color)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.875rem'
-            }}
-          >
-            <h3 style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
-              Principal Executive
-            </h3>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.875rem' }}>
-              <div>
-                <label className="form-label">Association Name</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="Enter association name"
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  required
-                />
-              </div>
-              <div>
-                <label className="form-label">Status</label>
-                <select
-                  className="form-select"
-                  value={formData.status}
-                  onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                >
-                  <option value="Active">Active</option>
-                  <option value="Not Registered">Not Registered</option>
-                </select>
-              </div>
-              <div>
-                <label className="form-label">Registration Number</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="Enter registration number"
-                  value={formData.regNumber}
-                  onChange={(e) => setFormData({ ...formData, regNumber: e.target.value })}
-                />
-              </div>
-              <div>
-                <label className="form-label">Date of Registration</label>
-                <input
-                  type="date"
-                  className="form-input"
-                  value={formData.regDate}
-                  onChange={(e) => setFormData({ ...formData, regDate: e.target.value })}
-                />
-              </div>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.875rem' }}>
-              <div>
-                <label className="form-label">President</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="Enter president name"
-                  value={formData.president}
-                  onChange={(e) => setFormData({ ...formData, president: e.target.value })}
-                />
-              </div>
-              <div>
-                <label className="form-label">General Secretary</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="Enter general secretary name"
-                  value={formData.secretary}
-                  onChange={(e) => setFormData({ ...formData, secretary: e.target.value })}
-                />
-              </div>
-              <div>
-                <label className="form-label">Treasurer</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  placeholder="Enter treasurer name"
-                  value={formData.treasurer}
-                  onChange={(e) => setFormData({ ...formData, treasurer: e.target.value })}
-                />
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.25rem' }}>
-              <button
-                type="button"
-                className="btn btn-cancel btn-sm"
-                onClick={() => setIsEditing(false)}
-                disabled={isSavingRwa}
-              >
-                Cancel
-              </button>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={isSavingRwa}>
-                {isSavingRwa ? 'Saving...' : 'Save RWA Details'}
-              </button>
-            </div>
-          </form>
-        ) : (
-          <div style={{ paddingBottom: '0.75rem', borderBottom: '1px solid var(--border-color)' }}>
-            <h3 style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--dark-navy)', margin: '0 0 0.5rem 0' }}>
-              Principal Executive
-            </h3>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.5rem', fontSize: '0.84375rem' }}>
-              <div>
-                <span className="text-xs text-muted">President: </span>
-                <strong style={{ color: 'var(--dark-navy)' }}>{formData.president || 'Not appointed'}</strong>
-              </div>
-              <div>
-                <span className="text-xs text-muted">General Secretary: </span>
-                <strong style={{ color: 'var(--dark-navy)' }}>{formData.secretary || 'Not appointed'}</strong>
-              </div>
-              <div>
-                <span className="text-xs text-muted">Treasurer: </span>
-                <strong style={{ color: 'var(--dark-navy)' }}>{formData.treasurer || 'Not appointed'}</strong>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* 3. Unified Committee Members Section */}
+        {/* 2. Committee Members Section directly below Top Row */}
         <div>
           <div className="flex-between" style={{ marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
             <h3 style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--dark-navy)', margin: 0 }}>
@@ -971,5 +847,84 @@ export default function RWAManagementModal() {
         </button>
       </div>
     </Modal>
+
+    {/* Edit RWA Popup — strictly RWA Name, Status, Registration Number, Registration Date */}
+    <Modal
+      isOpen={isEditing}
+      onClose={() => setIsEditing(false)}
+      title="Edit RWA"
+      size="md"
+    >
+      <form
+        onSubmit={handleSaveRWA}
+        style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}
+      >
+        <div
+          className="modal-body"
+          style={{ display: 'flex', flexDirection: 'column', gap: '1rem', flex: 1, overflowY: 'auto' }}
+        >
+          <div>
+            <label className="form-label">RWA Name *</label>
+            <input
+              type="text"
+              className="form-input"
+              placeholder="Enter RWA name"
+              value={formData.name}
+              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+              required
+            />
+          </div>
+
+          <div>
+            <label className="form-label">Status</label>
+            <select
+              className="form-select"
+              value={formData.status === 'Inactive' ? 'Inactive' : 'Active'}
+              onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+            >
+              <option value="Active">Active</option>
+              <option value="Inactive">Inactive</option>
+            </select>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.875rem' }}>
+            <div>
+              <label className="form-label">Registration Number</label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="Enter registration number"
+                value={formData.regNumber}
+                onChange={(e) => setFormData({ ...formData, regNumber: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="form-label">Registration Date</label>
+              <input
+                type="date"
+                className="form-input"
+                value={formData.regDate}
+                onChange={(e) => setFormData({ ...formData, regDate: e.target.value })}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="modal-footer" style={{ flexShrink: 0 }}>
+          <button
+            type="button"
+            className="btn btn-cancel"
+            onClick={() => setIsEditing(false)}
+            disabled={isSavingRwa}
+          >
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={isSavingRwa}>
+            {isSavingRwa ? 'Saving...' : 'Save RWA Details'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+    </>
   );
 }
