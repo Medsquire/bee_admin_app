@@ -823,7 +823,13 @@ export function AppProvider({ children }) {
     }
   }, []);
 
+  const initialLoadInFlightRef = useRef(null);
+
   const loadInitialData = useCallback(async () => {
+    if (initialLoadInFlightRef.current) {
+      return initialLoadInFlightRef.current;
+    }
+    const task = (async () => {
     setIsLoadingData(true);
     try {
       const [
@@ -943,6 +949,13 @@ export function AppProvider({ children }) {
       addToast(err.message || 'Failed to load workspace data from server.', 'error');
     } finally {
       setIsLoadingData(false);
+    }
+    })();
+    initialLoadInFlightRef.current = task;
+    try {
+      await task;
+    } finally {
+      initialLoadInFlightRef.current = null;
     }
   }, [addToast, applyLookups]);
 

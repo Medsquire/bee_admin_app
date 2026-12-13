@@ -65,8 +65,11 @@ function buildQuery(params = {}) {
   return qs ? `?${qs}` : '';
 }
 
+const inFlightGetRequests = new Map();
+
 async function apiRequest(path, options = {}) {
   const { method = 'GET', body, params, headers = {}, skipAuth = false } = options;
+  const upperMethod = String(method || 'GET').toUpperCase();
   const query = params ? buildQuery(params) : '';
   const url = `${WEB_API_BASE}${path.startsWith('/') ? path : `/${path}`}${query}`;
 
@@ -84,38 +87,51 @@ async function apiRequest(path, options = {}) {
     requestBody = typeof body === 'string' ? body : JSON.stringify(body);
   }
 
-  const response = await fetch(url, {
-    method,
-    headers: requestHeaders,
-    body: requestBody
-  });
+  const dedupeKey = upperMethod === 'GET' ? `${url}::${token || 'anon'}` : '';
+  if (dedupeKey && inFlightGetRequests.has(dedupeKey)) {
+    return inFlightGetRequests.get(dedupeKey);
+  }
 
-  const text = await response.text();
-  let json = null;
-  if (text) {
-    try {
-      json = JSON.parse(text);
-    } catch {
-      json = { message: text };
+  const exec = (async () => {
+    const response = await fetch(url, {
+      method: upperMethod,
+      headers: requestHeaders,
+      body: requestBody
+    });
+
+    const text = await response.text();
+    let json = null;
+    if (text) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        json = { message: text };
+      }
     }
-  }
 
-  if (!response.ok || (json && json.success === false)) {
-    const errMsg =
-      json?.message ||
-      json?.detail ||
-      json?.title ||
-      `API request failed with status ${response.status}`;
-    const error = new Error(errMsg);
-    error.status = response.status;
-    error.payload = json;
-    throw error;
-  }
+    if (!response.ok || (json && json.success === false)) {
+      const errMsg =
+        json?.message ||
+        json?.detail ||
+        json?.title ||
+        `API request failed with status ${response.status}`;
+      const error = new Error(errMsg);
+      error.status = response.status;
+      error.payload = json;
+      throw error;
+    }
 
-  if (json && Object.prototype.hasOwnProperty.call(json, 'data')) {
-    return json.data;
+    if (json && Object.prototype.hasOwnProperty.call(json, 'data')) {
+      return json.data;
+    }
+    return json;
+  })();
+
+  if (dedupeKey) {
+    inFlightGetRequests.set(dedupeKey, exec);
+    exec.finally(() => inFlightGetRequests.delete(dedupeKey));
   }
-  return json;
+  return exec;
 }
 
 export const adminApi = {
