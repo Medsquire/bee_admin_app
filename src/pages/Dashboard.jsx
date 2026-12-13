@@ -2,6 +2,7 @@ import React from 'react';
 import StatCard from '../components/common/StatCard';
 import StatusBadge from '../components/common/StatusBadge';
 import ServiceRequestCharts from '../components/dashboard/ServiceRequestCharts';
+import { ShimmerDashboard, useCappedShimmer } from '../components/common/Shimmer';
 import { useApp } from '../context/AppContext';
 import {
   Building2,
@@ -26,6 +27,7 @@ export default function Dashboard() {
     maintenanceRequests,
     agencies,
     activities,
+    isLoadingData,
     navigateTo,
     setAgencyAllocationRequest,
     setMaintenanceDetailModalRequest,
@@ -33,6 +35,7 @@ export default function Dashboard() {
     setAssignmentApprovalModal,
     setAgencyDetailModalId
   } = useApp();
+  const showShimmer = useCappedShimmer(isLoadingData, 3000);
 
   const recentMaintenance = maintenanceRequests.slice(0, 5);
 
@@ -107,6 +110,14 @@ export default function Dashboard() {
         return <CheckCircle2 size={14} color="#16A34A" />;
     }
   };
+
+  if (showShimmer && apartments.length === 0 && agencies.length === 0 && maintenanceRequests.length === 0) {
+    return (
+      <div className="page-container">
+        <ShimmerDashboard variant="mixed" kpiCount={6} />
+      </div>
+    );
+  }
 
   return (
     <div className="page-container" style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>

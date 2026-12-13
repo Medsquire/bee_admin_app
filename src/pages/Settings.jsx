@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import Modal from '../components/common/Modal';
+import { ShimmerTable, useCappedShimmer } from '../components/common/Shimmer';
 import {
   Layers,
   Building2,
@@ -70,8 +71,10 @@ export default function Settings() {
     updateAppPreferences,
     settingsActiveTab: activeTab,
     setSettingsActiveTab: setActiveTab,
+    isLoadingData,
     addToast
   } = useApp();
+  const showShimmer = useCappedShimmer(isLoadingData, 3000);
 
   // ==========================================
   // TAB 1: SERVICE CATEGORIES STATE
@@ -541,7 +544,13 @@ export default function Settings() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredCategories.length === 0 ? (
+                  {filteredCategories.length === 0 && showShimmer ? (
+                    <tr>
+                      <td colSpan={5} style={{ padding: '1rem' }}>
+                        <ShimmerTable rows={5} columns={5} />
+                      </td>
+                    </tr>
+                  ) : filteredCategories.length === 0 ? (
                     <tr>
                       <td colSpan={5} style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)' }}>
                         No service categories found matching your query.

@@ -7,6 +7,7 @@ import FlatCard from '../components/properties/FlatCard';
 import PropertyBreadcrumbs from '../components/properties/PropertyBreadcrumbs';
 import MaintenanceList from '../components/properties/MaintenanceList';
 import EmptyState from '../components/common/EmptyState';
+import { ShimmerCards, useCappedShimmer } from '../components/common/Shimmer';
 import { useApp } from '../context/AppContext';
 import { resolveFileUrl } from '../services/adminApi';
 import {
@@ -41,6 +42,7 @@ export default function Properties() {
     isLoadingData,
     addToast
   } = useApp();
+  const showShimmer = useCappedShimmer(isLoadingData, 3000);
 
   const [apartmentSearch, setApartmentSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -87,18 +89,23 @@ export default function Properties() {
   }, [apartments, statusFilter, apartmentSearch]);
 
   // Restore deep property route cleanly while initial data loads
-  if (!currentApartment && selectedApartmentId && isLoadingData) {
+  if (!currentApartment && selectedApartmentId && showShimmer) {
     return (
       <div className="page-container">
-        <div className="glass-panel" style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-          Loading property details...
-        </div>
+        <ShimmerCards count={3} withImage />
       </div>
     );
   }
 
   // LEVEL 1: ALL APARTMENTS LISTING
   if (!currentApartment) {
+    if (showShimmer && apartments.length === 0) {
+      return (
+        <div className="page-container" style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem' }}>
+          <ShimmerCards count={6} withImage />
+        </div>
+      );
+    }
     return (
       <div className="page-container" style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem' }}>
         {/* Header Bar strictly matching PRD Section 4.A */}

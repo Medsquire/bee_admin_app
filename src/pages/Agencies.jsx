@@ -3,6 +3,7 @@ import StatCard from '../components/common/StatCard';
 import EmptyState from '../components/common/EmptyState';
 import AgencyTable from '../components/agencies/AgencyTable';
 import AgencyCard from '../components/agencies/AgencyCard';
+import { ShimmerCards, ShimmerKpiGrid, ShimmerTable, useCappedShimmer } from '../components/common/Shimmer';
 import { useApp } from '../context/AppContext';
 import { REGISTRATION_STATUSES } from '../data/constants';
 import { STORAGE_KEYS, loadFromStorage, saveToStorage } from '../utils/storage';
@@ -22,11 +23,13 @@ export default function Agencies() {
   const {
     agencies,
     metrics,
+    isLoadingData,
     setAgencyDetailModalId,
     setAgencyOnboardingModal,
     allCategoryNames,
     setAddServiceCategoryModal
   } = useApp();
+  const showShimmer = useCappedShimmer(isLoadingData, 3000);
 
   // Remember view preference from storage (default: 'cards')
   const [viewMode, setViewMode] = useState(() =>
@@ -95,6 +98,15 @@ export default function Agencies() {
       return true;
     });
   }, [agencies, selectedCategory, selectedAvailability, selectedStatus, search]);
+
+  if (showShimmer && agencies.length === 0) {
+    return (
+      <div className="page-container" style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem' }}>
+        <ShimmerKpiGrid count={5} />
+        {viewMode === 'table' ? <ShimmerTable rows={6} columns={6} /> : <ShimmerCards count={6} />}
+      </div>
+    );
+  }
 
   return (
     <div className="page-container" style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem' }}>
