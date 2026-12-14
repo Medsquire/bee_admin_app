@@ -47,6 +47,7 @@ export default function NewMaintenanceModal() {
 
   const initialSnapshotRef = useRef('');
   const hasUserEditedRef = useRef(false);
+  const initializedOpenKeyRef = useRef('');
 
   const categories = useMemo(() => {
     const activeNames = (serviceCategories || [])
@@ -75,10 +76,17 @@ export default function NewMaintenanceModal() {
   useEffect(() => {
     if (!newMaintenanceModalApartmentId) {
       hasUserEditedRef.current = false;
+      initializedOpenKeyRef.current = '';
       setShowDraftConfirm(false);
       setEditingDraftId(null);
       return;
     }
+
+    const openKey = `${newMaintenanceModalApartmentId}::${newMaintenanceModalContext?.draftTicket?.id || ''}::${newMaintenanceModalContext?.blockId || ''}::${newMaintenanceModalContext?.floorId || ''}`;
+    if (initializedOpenKeyRef.current === openKey || hasUserEditedRef.current) {
+      return;
+    }
+    initializedOpenKeyRef.current = openKey;
 
     const draft = newMaintenanceModalContext?.draftTicket || null;
     const targetApt = (apartments || []).find(

@@ -55,7 +55,7 @@ export const COMMON_AREA_CATEGORIES = [
 
 function buildCategorySlots(levelCode, catMeta, count, existingSlots = []) {
   const target = Math.max(0, Number(count) || 0);
-  if (target === 0) return [];
+  if (target === 0) return [...existingSlots];
   const nextSlots = [...existingSlots];
   const currentCat = nextSlots.filter((s) => s.category === catMeta.key);
   const levelPrefix = (levelCode || 'P')
@@ -422,7 +422,7 @@ export function CommonAreasSection({ commonAreas = [], onChangeCommonAreas }) {
       </div>
 
       {/* Inputs */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: '0.625rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 195px), 1fr))', gap: '0.625rem', alignItems: 'end' }}>
         <div>
           <label className="text-xs font-semibold text-muted">Facility Category *</label>
           <select

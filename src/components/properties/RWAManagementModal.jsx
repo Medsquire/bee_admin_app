@@ -744,8 +744,8 @@ export default function RWAManagementModal() {
               No committee members registered yet.
             </div>
           ) : (
-            <div className="table-container" style={{ overflowX: 'auto' }}>
-              <table className="data-table" style={{ fontSize: '0.75rem', tableLayout: 'auto' }}>
+            <div className="table-container" style={{ overflow: 'auto', maxWidth: '100%' }}>
+              <table className="data-table" style={{ fontSize: '0.75rem', tableLayout: 'auto', minWidth: '100%' }}>
                 <thead>
                   <tr>
                     <th style={{ padding: '0.6rem 0.65rem', width: '56px' }}>S.No</th>
@@ -778,7 +778,7 @@ export default function RWAManagementModal() {
                       <td style={{ padding: '0.6rem 0.65rem' }}>
                         <span className="badge badge-blue">{member.role}</span>
                       </td>
-                      <td className="text-xs" style={{ padding: '0.6rem 0.65rem', color: 'var(--text-main)', wordBreak: 'break-word', maxWidth: '175px' }}>
+                      <td className="text-xs" style={{ padding: '0.6rem 0.65rem', color: 'var(--text-main)', whiteSpace: 'nowrap' }}>
                         {member.email || '—'}
                       </td>
                       <td style={{ padding: '0.6rem 0.65rem' }}>
