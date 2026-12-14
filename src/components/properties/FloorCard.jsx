@@ -4,6 +4,12 @@ import { useApp } from '../../context/AppContext';
 
 export default function FloorCard({ floor, apartmentId, blockId, onSelect }) {
   const { setAddFlatModal } = useApp();
+  const visibleFlats = (floor.flats || []).filter((f) => !f.isHidden);
+  const totalVisible = visibleFlats.length || floor.totalFlats || 0;
+  const occupiedVisible = visibleFlats.length
+    ? visibleFlats.filter((f) => f.status === 'Occupied').length
+    : floor.occupiedFlats || 0;
+  const vacantVisible = Math.max(0, totalVisible - occupiedVisible);
 
   return (
     <div
@@ -43,7 +49,7 @@ export default function FloorCard({ floor, apartmentId, blockId, onSelect }) {
             {floor.name}
           </h3>
           <div className="text-xs text-muted" style={{ marginTop: '0.15rem' }}>
-            <strong>{floor.totalFlats || (floor.flats?.length || 0)}</strong> Flats • <span style={{ color: 'var(--success)' }}>{floor.occupiedFlats} Occupied</span> • {floor.vacantFlats} Vacant
+            <strong>{totalVisible}</strong> Flats • <span style={{ color: 'var(--success)' }}>{occupiedVisible} Occupied</span> • {vacantVisible} Vacant
           </div>
         </div>
       </div>

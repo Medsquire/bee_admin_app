@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 export default function Modal({ isOpen, onClose, title, children, size = 'md' }) {
@@ -29,7 +30,7 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' })
     size === 'lg' ? 'modal-dialog-lg' :
     size === 'sm' ? 'modal-dialog-sm' : '';
 
-  return (
+  const content = (
     <div className="modal-backdrop" role="dialog" aria-modal="true">
       <div
         className={`modal-dialog ${maxWidthClass}`}
@@ -54,4 +55,6 @@ export default function Modal({ isOpen, onClose, title, children, size = 'md' })
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 }

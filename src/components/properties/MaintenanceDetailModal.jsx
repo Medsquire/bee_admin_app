@@ -306,7 +306,7 @@ export default function MaintenanceDetailModal() {
                         {att.fileName || 'Attachment'}
                       </div>
                       <div className="text-xs text-muted">
-                        {isImage ? 'Inspection Photo' : 'Supporting File'}
+                        {isImage ? 'Attached Photo' : 'Attached File'}
                         {att.fileSizeFormatted ? ` • ${att.fileSizeFormatted}` : ''}
                       </div>
                     </div>

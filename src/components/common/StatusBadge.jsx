@@ -17,7 +17,10 @@ export default function StatusBadge({ status }) {
     label = 'Vacant';
   }
   // Maintenance statuses
-  else if (normalized === 'reported') {
+  else if (normalized === 'draft') {
+    badgeClass = 'badge-slate';
+    label = 'Draft';
+  } else if (normalized === 'reported') {
     badgeClass = 'badge-amber';
     label = 'Reported';
   } else if (normalized === 'pending assignment' || normalized === 'pending') {

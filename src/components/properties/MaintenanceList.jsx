@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import StatusBadge from '../common/StatusBadge';
 import EmptyState from '../common/EmptyState';
 import { useApp } from '../../context/AppContext';
-import { Search, Plus, Eye, Paperclip } from 'lucide-react';
+import { Search, Plus, Eye, Paperclip, Edit2 } from 'lucide-react';
 
 const STATUS_FILTER_OPTIONS = [
   { value: 'ALL', label: 'All Statuses', aliases: [] },
@@ -67,7 +67,7 @@ export default function MaintenanceList({ apartmentId = null, blockId = null, fl
     ])];
   }, [serviceCategories]);
 
-  const priorities = ['ALL', 'Normal', 'High'];
+  const priorities = ['ALL', 'Normal', 'Urgent'];
 
   const resolveFloorName = (req) => {
     if (req.floorName) return req.floorName;
@@ -382,25 +382,44 @@ export default function MaintenanceList({ apartmentId = null, blockId = null, fl
                     {req.reportedDate}
                   </td>
 
-                  {/* Actions: ONLY View action/icon */}
+                  {/* Actions */}
                   <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => setMaintenanceDetailModalRequest(req)}
-                      title="View complete issue details"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.35rem',
-                        color: 'var(--primary-blue)',
-                        fontWeight: 600,
-                        padding: '0.35rem 0.75rem'
-                      }}
-                    >
-                      <Eye size={15} />
-                      <span>View</span>
-                    </button>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                      {String(req.status || '').toLowerCase() === 'draft' && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() =>
+                            setNewMaintenanceModalApartmentId(req.apartmentId, {
+                              blockId: req.blockId,
+                              floorId: req.floorId,
+                              draftTicket: req
+                            })
+                          }
+                          title="Continue editing draft"
+                        >
+                          <Edit2 size={14} />
+                          <span>Resume Draft</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setMaintenanceDetailModalRequest(req)}
+                        title="View complete issue details"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
+                          color: 'var(--primary-blue)',
+                          fontWeight: 600,
+                          padding: '0.35rem 0.75rem'
+                        }}
+                      >
+                        <Eye size={15} />
+                        <span>View</span>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
