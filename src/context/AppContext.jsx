@@ -667,16 +667,32 @@ export function AppProvider({ children }) {
     setNewMaintenanceModalContext(apartmentId ? context : null);
   }, []);
 
-  // Toasts Notification State
+    // Toasts Notification State
   const [toasts, setToasts] = useState([]);
 
-  const addToast = useCallback((message, type = 'success') => {
+  const addToast = useCallback((message, type = 'success', meta = {}) => {
     const id = Date.now() + Math.random().toString(36).substring(2, 9);
-    setToasts((prev) => [...prev, { id, message, type }]);
+    const now = Date.now();
+    const isAuto201 = Boolean(meta?.isAuto201);
+    setToasts((prev) => {
+      const cleaned = !isAuto201
+        ? prev.filter((t) => !(t.isAuto201 && now - (t.createdAt || 0) < 800))
+        : prev;
+      return [...cleaned, { id, message, type, isAuto201, createdAt: now }];
+    });
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4500);
   }, []);
+
+  useEffect(() => {
+    const handleCreated201 = (event) => {
+      const msg = event?.detail?.message || 'Created successfully (201).';
+      addToast(msg, 'success', { isAuto201: true });
+    };
+    window.addEventListener('bee:created-201', handleCreated201);
+    return () => window.removeEventListener('bee:created-201', handleCreated201);
+  }, [addToast]);
 
   const removeToast = useCallback((id) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));

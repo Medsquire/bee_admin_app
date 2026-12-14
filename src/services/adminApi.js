@@ -67,6 +67,39 @@ function buildQuery(params = {}) {
 
 const inFlightGetRequests = new Map();
 
+function deriveCreatedMessage(url, payload) {
+  const rawMsg =
+    payload?.message ||
+    payload?.data?.message ||
+    payload?.title ||
+    '';
+  if (rawMsg && typeof rawMsg === 'string' && rawMsg.trim() && rawMsg.trim().toLowerCase() !== 'success') {
+    return rawMsg.trim();
+  }
+  const cleanPath = String(url || '').split('?')[0].toLowerCase();
+  if (cleanPath.includes('/agencies')) return 'Agency record created successfully.';
+  if (cleanPath.includes('/communities')) return 'Community created successfully.';
+  if (cleanPath.includes('/properties')) return 'Property created successfully.';
+  if (cleanPath.includes('/blocks')) return 'Block created successfully.';
+  if (cleanPath.includes('/floors')) return 'Floor created successfully.';
+  if (cleanPath.includes('/flats')) return 'Flat created successfully.';
+  if (cleanPath.includes('/maintenance')) return 'Maintenance request created successfully.';
+  if (cleanPath.includes('/deployments')) return 'Security deployment created successfully.';
+  if (cleanPath.includes('/categories')) return 'Service category created successfully.';
+  return 'Created successfully (201).';
+}
+
+function notifyCreated201(response, payload, url) {
+  if (typeof window === 'undefined') return;
+  if (response?.status !== 201 && Number(payload?.statusCode) !== 201) return;
+  const message = deriveCreatedMessage(url, payload);
+  window.dispatchEvent(
+    new CustomEvent('bee:created-201', {
+      detail: { message, status: response?.status || 201, url }
+    })
+  );
+}
+
 async function apiRequest(path, options = {}) {
   const { method = 'GET', body, params, headers = {}, skipAuth = false } = options;
   const upperMethod = String(method || 'GET').toUpperCase();
@@ -120,6 +153,8 @@ async function apiRequest(path, options = {}) {
       error.payload = json;
       throw error;
     }
+
+    notifyCreated201(response, json, url);
 
     if (json && Object.prototype.hasOwnProperty.call(json, 'data')) {
       return json.data;
